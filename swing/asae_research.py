@@ -88,7 +88,7 @@ def control_trades(O, C, D, s, ok, s_close, ts, every=10, off=0):
     return out
 
 
-def market_neutral(S: pd.DataFrame, R: pd.DataFrame, cfg) -> pd.Series:
+def market_neutral(S: pd.DataFrame, R: pd.DataFrame, cfg, delay: int = 2) -> pd.Series:
     """Paper rule, dollar neutral: long state (open s < -1.25, close s > -0.5), short state (open s > 1.25, close s < 0.75).
     Weights decided at the close of t earn the return of t+2 (a full day of execution delay); 5 bps per unit of turnover."""
     Sv = S.to_numpy(float)
@@ -109,8 +109,8 @@ def market_neutral(S: pd.DataFrame, R: pd.DataFrame, cfg) -> pd.Series:
         if ns:
             W[t, st == -1] = -1.0 / ns
     Wd = pd.DataFrame(W, index=S.index, columns=S.columns)
-    ret = (Wd.shift(2) * R.fillna(0)).sum(axis=1)
-    turn = Wd.diff().abs().sum(axis=1).shift(1).fillna(0)
+    ret = (Wd.shift(delay) * R.fillna(0)).sum(axis=1)
+    turn = Wd.diff().abs().sum(axis=1).shift(delay - 1).fillna(0)
     return ret - turn * cfg["portfolios"]["LONG_ONLY"]["costs_bps_per_side"] / 1e4
 
 
@@ -235,6 +235,9 @@ def main():
         curves[v] = e
     mn = market_neutral(S.reindex(pcal), R.reindex(pcal), cfg)
     mn_m = series_metrics(mn, sl)
+    # DIAGNOSTIC ONLY (added after the first real run; not used for any selection): the same rule executed at the
+    # signal close (delay 1), as in the paper. Shows whether the signal exists but needs same-close execution.
+    mn_close = series_metrics(market_neutral(S.reindex(pcal), R.reindex(pcal), cfg, delay=1), sl)
     log(f"portfolios done, {time.time() - t0:.0f}s; market-neutral devval Sharpe {mn_m['devval'].get('sharpe')} test {mn_m['test'].get('sharpe')}")
 
     def elig(x):
@@ -263,7 +266,8 @@ def main():
            "config_version": cfg["version"], "config_sha256_16": hashlib.sha256(CFG_PATH.read_bytes()).hexdigest()[:16], "code_commit": commit,
            "synthetic": bool(a.synthetic), "periods": {k: list(v) for k, v in sl.items()}, "n_variants": len(V),
            "recommended": rec["variant"] if rec else None, "best_devval": best["variant"], "eligible": [x["variant"] for x in E_],
-           "deflated_sharpe_devval": dsr, "deflated_sharpe_test": dsr_test, "market_neutral": mn_m, "benchmarks": bench,
+           "deflated_sharpe_devval": dsr, "deflated_sharpe_test": dsr_test, "market_neutral": mn_m,
+           "diagnostic_market_neutral_close_execution": mn_close, "benchmarks": bench,
            "variants": list(V.values()), "curves": curve_out,
            "coverage": {**meta, "stocks_with_prices": int(R.shape[1]), "score_coverage": float(S.notna().sum().sum() / max(EL.sum().sum(), 1))},
            "runtime_s": round(time.time() - t0)}
