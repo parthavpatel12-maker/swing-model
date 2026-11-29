@@ -64,7 +64,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TS=$(date -u +%Y%m%dT%H%M%SZ)
-          if [ ! -d ledger/.git ]; then
+          # first run: the ledger branch does not exist yet (a failed checkout leaves an empty .git behind)
+          if ! git -C ledger rev-parse --verify -q HEAD >/dev/null 2>&1; then
+            rm -rf ledger
             mkdir -p ledger && cd ledger && git init -q && git checkout -q -b ledger
             git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
             printf "# Ledger\n\nAppend-only record of every research run and every live signal. Never rewritten.\n" > README.md

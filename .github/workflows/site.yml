@@ -55,7 +55,10 @@ jobs:
 
       - name: Append live records to the ledger
         if: hashFiles('out/live/live.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          if ! git -C ledger rev-parse --verify -q HEAD >/dev/null 2>&1; then echo "ledger branch missing; the research run creates it"; exit 0; fi
           mkdir -p ledger/live
           cp out/live/live.json out/live/state.json ledger/live/
           if [ -s out/live/signals.jsonl ]; then cat out/live/signals.jsonl >> ledger/live/signals.jsonl; fi
