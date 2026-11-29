@@ -112,7 +112,7 @@ def prices(tickers: list[str], refresh_days: float = 1.0, start: str | None = No
     """Daily split-adjusted OHLCV + Dividends per ticker, cached as one pickle per ticker."""
     import yfinance as yf
 
-    pdir = RAW / "px"
+    pdir = RAW / ("px" if not start or start == START else f"px_{start[:4]}")   # separate cache per history depth
     pdir.mkdir(parents=True, exist_ok=True)
     need = []
     for t in tickers:

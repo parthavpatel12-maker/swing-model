@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["site/**", "swing/live.py", "swing/engine.py", ".github/workflows/site.yml"]
+    paths: ["site/**", "swing/live2.py", "swing/engine.py", ".github/workflows/site.yml"]
   schedule:
     - cron: "41 21 * * 1-5"   # after the U.S. close (both EST and EDT)
     - cron: "13 23 * * 1-5"   # second chance if the first was skipped
@@ -43,42 +43,45 @@ jobs:
       - name: Install
         run: pip install -q yfinance pandas numpy scipy lxml
 
-      - name: Daily scan (same rules as the research)
-        if: hashFiles('ledger/research/latest/summary.json') != ''
+      - name: Daily plan v2 (same rules as the research)
+        if: hashFiles('ledger/research_v2/latest/summary.json') != ''
         env:
           PYTHONUNBUFFERED: "1"
           SWING_RAW: data/live_raw
-          SWING_SUMMARY: ledger/research/latest/summary.json
-          SWING_STATE: ledger/live/state.json
-          SWING_LIVE_OUT: out/live
-        run: python -m swing.live
+          SWING_SUMMARY2: ledger/research_v2/latest/summary.json
+          SWING_STATE2: ledger/live_v2/state.json
+          SWING_LIVE2_OUT: out/live_v2
+        run: python -m swing.live2
 
       - name: Append live records to the ledger
-        if: hashFiles('out/live/live.json') != ''
+        if: hashFiles('out/live_v2/plan.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! git -C ledger rev-parse --verify -q HEAD >/dev/null 2>&1; then echo "ledger branch missing; the research run creates it"; exit 0; fi
-          mkdir -p ledger/live
-          cp out/live/live.json out/live/state.json ledger/live/
-          if [ -s out/live/signals.jsonl ]; then cat out/live/signals.jsonl >> ledger/live/signals.jsonl; fi
+          mkdir -p ledger/live_v2
+          cp out/live_v2/plan.json out/live_v2/state.json ledger/live_v2/
+          if [ -s out/live_v2/signals.jsonl ]; then cat out/live_v2/signals.jsonl >> ledger/live_v2/signals.jsonl; fi
           cd ledger
           git config user.name "Swing Model bot"
           git config user.email "swing-model-bot@users.noreply.github.com"
-          git add -A live
+          git add -A live_v2
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
-          git commit -q -m "Live scan $(date -u +%Y-%m-%dT%H:%MZ) (code ${GITHUB_SHA::7})"
+          git commit -q -m "Live plan v2 $(date -u +%Y-%m-%dT%H:%MZ) (code ${GITHUB_SHA::7})"
           for i in 1 2 3; do git pull -q --rebase origin ledger && git push -q origin ledger && break; sleep 5; done
 
       - name: Assemble site
         run: |
-          mkdir -p _site/data/research _site/data/live _site/config
+          mkdir -p _site/data/research_v2 _site/data/live_v2 _site/config _site/v1/data/research _site/v1/data/live _site/v1/config
           cp -r site/. _site/
-          cp config/swing_v1.json _site/config/
-          if [ -d ledger/research/latest ]; then cp ledger/research/latest/*.json _site/data/research/; fi
-          if [ -f ledger/live/live.json ]; then cp ledger/live/live.json _site/data/live/; fi
+          cp config/swing_v2.json _site/config/
+          cp config/swing_v1.json _site/v1/config/
+          if [ -d ledger/research_v2/latest ]; then cp ledger/research_v2/latest/*.json _site/data/research_v2/; fi
+          if [ -f ledger/live_v2/plan.json ]; then cp ledger/live_v2/plan.json _site/data/live_v2/; fi
+          if [ -d ledger/research/latest ]; then cp ledger/research/latest/*.json _site/v1/data/research/; fi
+          if [ -f ledger/live/live.json ]; then cp ledger/live/live.json _site/v1/data/live/; fi
           touch _site/.nojekyll
-          find _site -maxdepth 3 | head -40
+          find _site -maxdepth 3 | head -50
 
       - uses: actions/configure-pages@v5
         with:

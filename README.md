@@ -1,5 +1,48 @@
 # Swing Model
 
+**Live site: https://parthavpatel12-maker.github.io/swing-model/**
+
+## Version 2 (current): leaders on dips, healthy markets only, fixed risk
+
+Each evening the site gives a plain trade plan for the next open:
+
+- **Which stocks to buy, and why** (market healthy, a 6-month leader, an uptrend, a short dip).
+- **Entry, stop-loss, target, risk-to-reward and sell-by date**, drawn on a chart.
+- **Position size from your account and risk setting.** A stop-out costs about the amount you chose to risk.
+- **What to do with each open trade:** hold, raise the stop, or sell.
+- **Broker order steps** and an earnings warning.
+
+### The rules ([`config/swing_v2.json`](config/swing_v2.json), frozen before the real run)
+
+1. **Market healthy:** SPY above its 200-day average. Otherwise there are no new trades.
+2. **Uptrend:** price above its 200-day average, and the 50-day above the 200-day.
+3. **Strength filter:** 6-month strength percentile among all eligible tickers. The variants use the top 20%, the top 50%, or no filter.
+4. **Entry:** 2-day RSI below 10, 3 down days, a 10-day low, or a 20-day breakout. Buy at the next open.
+5. **Exit:**
+   - The stop is 2 × ATR below the entry.
+   - The exit is one of: a 1:2 target, a 1:3 target, a 3×ATR trailing stop, or a close above the 5-day average.
+   - Each has a time limit.
+6. **Size:** risk 1% of equity per trade, with at most 20% of equity in one position and at most 10 positions. Idle money is either kept in cash or parked in SPY while the market is healthy.
+
+### How it is tested
+
+48 variants are scored against random entries on the same day with the same exit, with a Holm correction. They are chosen on 2006–2020 data only. Every variant is reported on:
+
+- **1998–2005**, which no version has touched and which includes the dot-com crash.
+- **2021–2026**, which v1 had already seen when v2 was designed.
+
+The benchmarks are SPY buy-and-hold, and SPY held only while it is above its 200-day average.
+
+```bash
+python -m swing.research2     # v2 research -> out/research_v2/summary.json
+python -m swing.live2         # tomorrow's plan -> out/live_v2/plan.json
+```
+
+## Version 1 (archived)
+
+Version 1's results are kept at [`/v1/`](https://parthavpatel12-maker.github.io/swing-model/v1/). The rest of this file describes v1.
+
+
 Daily, long-only swing-trade signals (holds of 1 to 60 trading days) for S&P 500 stocks and 24 liquid ETFs. Each signal says when to enter, where the target and stop are, and the latest exit date, together with how often that exact rule actually won on data it never saw while being built.
 
 It is separate from [PT Terminal](https://github.com/parthavpatel12-maker/stock-terminal). Paper trading and research only. Nothing connects to a broker.

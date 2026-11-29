@@ -18,7 +18,7 @@ STEPS = 32
 
 def make(out: str, mode: str, seed: int, n_stocks: int = 45):
     rng = np.random.default_rng(seed)
-    idx = pd.bdate_range("2004-06-01", "2026-11-27")
+    idx = pd.bdate_range("1996-01-02", "2026-11-27")
     n = len(idx)
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     for f in out.glob("*.pkl"):

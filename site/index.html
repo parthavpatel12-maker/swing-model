@@ -3,29 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Swing Model · research-grade swing signals</title>
-<meta name="description" content="Daily long-only swing-trade signals for S&P 500 stocks and ETFs, with every number measured out of sample and published with its failures.">
+<title>Swing Model · today's trade plan</title>
+<meta name="description" content="A simple daily swing-trade plan: which stocks, why, entry, stop-loss, target, risk-to-reward and position size. Every number measured out of sample.">
 <link rel="stylesheet" href="assets/style.css">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
 <script src="assets/app.js" defer></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">◆</span> Swing Model <span class="ver" id="ver"></span></div>
-  <nav>
-    <a href="#today">Today</a><a href="#positions">Positions</a><a href="#lenses">Models</a><a href="#ninety">The 90% question</a><a href="#all">All variants</a><a href="#method">Method</a>
-  </nav>
+  <div class="brand"><span class="logo">◆</span> Swing Model <span class="ver">v2</span></div>
+  <nav><a href="#plan">Today's plan</a><a href="#mine">Open trades</a><a href="#results">Is it working?</a><a href="#how">How it works</a><a href="#details">Details</a></nav>
   <div class="asof" id="asof">loading…</div>
 </header>
+<div class="settings" id="settings">
+  <label>Account size <span class="cur">$</span><input id="acct" type="number" min="0" step="1000" value="25000"></label>
+  <div class="seg" id="riskSeg" role="group" aria-label="Risk per trade">
+    <span class="lbl">Risk per trade</span>
+    <button data-r="0.005">Careful · 0.5%</button><button data-r="0.01">Standard · 1%</button><button data-r="0.02">Bold · 2%</button>
+  </div>
+  <div class="riskline" id="riskline"></div>
+</div>
 <main>
-  <section class="hero" id="hero"></section>
-  <section id="today"><h2>Opportunities for the next open</h2><div class="sizing">Capital per signal: <input id="cap" type="number" min="0" step="1000" value="10000"> <span class="dim">(the paper portfolio uses 10% of equity per position, at most 10 positions)</span></div><div id="todayBody" class="cards"></div></section>
-  <section id="positions"><h2>Paper positions (forward, since go-live)</h2><div id="posBody"></div></section>
-  <section id="lenses"><h2>The three models, measured</h2><div id="lensBody"></div><div class="chartbox"><canvas id="eq"></canvas></div><p class="note" id="eqNote"></p></section>
-  <section id="ninety"><h2>The 90% question</h2><div id="ninetyBody"></div></section>
-  <section id="all"><h2>Every variant tried</h2><div id="allBody"></div></section>
-  <section id="method"><h2>Method and limits</h2><div id="methodBody"></div></section>
+  <section id="market"></section>
+  <section id="plan">
+    <div class="sechead"><h2>Today's plan</h2><div class="seg small" id="modelSeg"></div></div>
+    <div id="planBody"></div>
+  </section>
+  <section id="mine"><h2>Open trades: what to do today</h2><div id="mineBody"></div></section>
+  <section id="results"><h2>Is it working?</h2><div id="resultsBody"></div><div class="chartbox"><canvas id="eq"></canvas></div><p class="note" id="eqNote"></p></section>
+  <section id="how"><h2>How it works, in 5 steps</h2><div id="howBody"></div></section>
+  <section id="details"><h2>Details for the curious</h2><div id="detailsBody"></div></section>
 </main>
-<footer>Paper trading and research only. Not investment advice. Past results, even measured honestly, do not guarantee future ones. You make every decision.</footer>
+<footer>Paper trading and research only. Not investment advice. Past results, even measured honestly, do not guarantee future ones. You make every decision. · <a href="v1/">Version 1 (archived)</a></footer>
 </body>
 </html>

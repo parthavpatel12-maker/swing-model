@@ -1,187 +1,251 @@
-// Swing Model site: reads data/research/summary.json and data/live/live.json (both produced by GitHub Actions).
+// Swing Model v2 — today's plan. Data: data/research_v2/summary.json, data/live_v2/plan.json, config/swing_v2.json
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const isNum = (x) => typeof x === "number" && Number.isFinite(x);
 const pct = (x, d = 1, sign = true) => (isNum(x) ? `${sign && x > 0 ? "+" : ""}${(x * 100).toFixed(d)}%` : "—");
 const upct = (x, d = 1) => pct(x, d, false);
-const num = (x, d = 2) => (isNum(x) ? x.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }) : "—");
+const usd = (x, d = 0) => (isNum(x) ? `${x < 0 ? "−" : ""}$${Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}` : "—");
+const px = (x) => (isNum(x) ? `$${x.toFixed(2)}` : "—");
+const num = (x, d = 2) => (isNum(x) ? x.toFixed(d) : "—");
 const cls = (x) => (isNum(x) ? (x > 0 ? "up" : x < 0 ? "down" : "") : "");
-const LENS = { RECOMMENDED: ["Recommended", "ok"], MAX_PROFIT: ["Max profit", "info"], HIGH_WIN_RATE: ["High win rate", "warn"] };
-const ENTRY_TXT = {}; const EXIT_TXT = {};
-let CFG = null;
-
-async function j(url) { try { const r = await fetch(url, { cache: "no-store" }); return r.ok ? r.json() : null; } catch { return null; } }
+const R = (x) => (isNum(x) ? `${x > 0 ? "+" : ""}${x.toFixed(2)} R` : "—");
+const LENS = { RECOMMENDED: ["Recommended", "ok", "Best balance of return and risk"], LOWEST_RISK: ["Lowest risk", "info", "Smallest historical drawdown"],
+  HIGHEST_RETURN: ["Highest return", "warn", "Most growth, bumpier ride"] };
+const fmtDate = (d) => { try { return new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); } catch { return d; } };
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } }
+async function j(u) { try { const r = await fetch(u, { cache: "no-store" }); return r.ok ? r.json() : null; } catch { return null; } }
 
-function ruleText(variant) {
-  const [e, x] = variant.split("|");
-  return `${ENTRY_TXT[e] || e} → ${EXIT_TXT[x] || x}`;
+let S = null, P = null, C = null, model = null;
+const charts = [];
+const acct = () => Math.max(0, +$("#acct").value || 0);
+const riskPct = () => +(store("sw2_risk") || 0.01);
+const riskUsd = () => acct() * riskPct();
+const V = (v) => S?.variants?.find((x) => x.variant === v);
+
+function rule(v) {
+  if (!C || !v) return v || "";
+  const [en, ld, ex] = v.split("|");
+  const lead = { TOP20: "only the 20% strongest stocks/ETFs (6-month strength)", TOP50: "only the stronger half by 6-month strength", ANY: "any strength" }[ld];
+  return `${C.entries[en]} · ${lead} · ${C.exits[ex]}`;
 }
 
 async function main() {
-  const [S, L, cfg] = await Promise.all([j("data/research/summary.json"), j("data/live/live.json"), j("config/swing_v1.json")]);
-  CFG = cfg;
-  (cfg?.entries || []).forEach((e) => (ENTRY_TXT[e.id] = e.rule));
-  Object.values(cfg?.exits || {}).flat().forEach((x) => (EXIT_TXT[x.id] = x.rule));
-  $("#ver").textContent = cfg ? `v${cfg.version}` : "";
-  $("#asof").textContent = L ? `data through ${L.data_through} · updated ${new Date(L.generated).toLocaleString()}` : S ? `research ${S.generated?.slice(0, 10)}` : "no data yet";
-  if (!S) { $("#hero").innerHTML = `<h1>The first research run has not finished yet.</h1><p>It runs on GitHub Actions over about 20 years of data; this page fills in automatically.</p>`; return; }
-  const cap = $("#cap");
-  cap.value = store("swing_cap") || 10000;
-  cap.addEventListener("input", () => { store("swing_cap", cap.value); today(S, L); });
-  hero(S, L); today(S, L); positions(L); lenses(S); ninety(S); allVariants(S); method(S);
+  [S, P, C] = await Promise.all([j("data/research_v2/summary.json"), j("data/live_v2/plan.json"), j("config/swing_v2.json")]);
+  $("#acct").value = store("sw2_acct") || 25000;
+  $("#acct").addEventListener("input", () => { store("sw2_acct", $("#acct").value); refresh(); });
+  document.querySelectorAll("#riskSeg button").forEach((b) => b.addEventListener("click", () => { store("sw2_risk", b.dataset.r); refresh(); }));
+  $("#asof").textContent = P ? `prices through ${P.data_through} · updated ${new Date(P.generated).toLocaleString()}` : S ? `research ${S.generated?.slice(0, 10)}` : "no data yet";
+  const models = P?.models ? Object.entries(P.models) : S?.lenses ? Object.entries(S.lenses).map(([lab, l]) => [l.variant, { lens: lab, mode: l.mode }]) : [];
+  const uniq = [];
+  models.forEach(([v, m]) => { if (!uniq.find((u) => u[0] === v)) uniq.push([v, m]); });
+  model = uniq.find(([, m]) => m.lens === "RECOMMENDED")?.[0] || uniq[0]?.[0] || null;
+  $("#modelSeg").innerHTML = uniq.map(([v, m]) => `<button data-v="${esc(v)}" title="${esc(LENS[m.lens]?.[2] || "")}">${esc(LENS[m.lens]?.[0] || m.lens)}</button>`).join("");
+  document.querySelectorAll("#modelSeg button").forEach((b) => b.addEventListener("click", () => { model = b.dataset.v; refresh(); }));
+  how(); details();
+  refresh();
 }
 
-const V = (S, v) => S.variants.find((x) => x.variant === v);
+function refresh() {
+  document.querySelectorAll("#riskSeg button").forEach((b) => b.classList.toggle("on", +b.dataset.r === riskPct()));
+  document.querySelectorAll("#modelSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === model));
+  $("#riskline").innerHTML = `You risk <b>${usd(riskUsd())}</b> per trade (the most you lose if a stop is hit)`;
+  charts.splice(0).forEach((c) => c.destroy());
+  market(); plan(); mine(); results();
+}
 
-function hero(S, L) {
-  const rec = S.lenses.RECOMMENDED[0];
-  const r = rec && V(S, rec);
-  const t = r?.test || {};
-  const h = $("#hero");
-  if (r) {
-    h.innerHTML = `<h1><span class="pill ok">RECOMMENDED MODEL</span> ${esc(ruleText(rec))}</h1>
-      <p>On data it never saw while being built (${esc(S.periods.test[0])} to ${esc(S.periods.test[1])}): <b>${upct(t.win_rate)}</b> of ${(t.n || 0).toLocaleString()} trades won,
-      average result <b class="${cls(t.mean)}">${pct(t.mean, 2)}</b> per trade after costs (average win ${pct(t.avg_win, 2)}, average loss −${upct(t.avg_loss, 2)}),
-      held ${num(t.avg_hold, 1)} trading days on average. Random entries with the same exit won ${upct(t.control_win_rate)}; the setup's edge over them was <b class="${cls(t.excess_mean)}">${pct(t.excess_mean, 2)}</b> per trade.</p>
-      ${verdict(r)}
-      <p class="dim">It is the only variant of ${S.n_variants} that passed every predeclared test on development and validation data, before the test period was looked at. That makes it the best evidence this project has, not a guarantee.</p>`;
-  } else {
-    h.innerHTML = `<h1><span class="pill no">NO RECOMMENDED MODEL</span> No setup beat random entries convincingly enough.</h1>
-      <p>${S.n_variants} variants were tested. None beat random entries with the same exit by enough to survive the correction for trying ${S.n_variants} ideas, while also staying positive in validation.
-      The other two views below are shown for research, with their real numbers. Nothing here is labelled a recommendation.</p>`;
+function market() {
+  const m = P?.market;
+  if (!m) { $("#market").innerHTML = ""; return; }
+  $("#market").innerHTML = m.healthy
+    ? `<div class="banner ok"><span class="light"></span><div><div class="big">Market is healthy: new trades allowed</div>
+       <p>SPY closed at ${px(m.spy)}, ${pct(m.spy_vs_sma200)} above its 200-day average (${px(m.spy_sma200)}). The model only buys when this light is green.</p></div></div>`
+    : `<div class="banner no"><span class="light"></span><div><div class="big">Market is unhealthy: no new trades</div>
+       <p>SPY closed at ${px(m.spy)}, ${pct(m.spy_vs_sma200)} versus its 200-day average (${px(m.spy_sma200)}). Historically most big losses happen below this line, so the model waits in cash. Open trades keep their stops.</p></div></div>`;
+}
+
+function sizing(e) {
+  const entry = e.est_entry, stop = e.est_stop, per = entry - stop;
+  if (!(per > 0)) return null;
+  let sh = Math.floor(riskUsd() / per);
+  const capSh = Math.floor((0.2 * acct()) / entry);
+  const capped = sh > capSh;
+  sh = Math.max(0, Math.min(sh, capSh));
+  return { sh, cost: sh * entry, loss: sh * per, gain: isNum(e.est_target) ? sh * (e.est_target - entry) : null, capped, per };
+}
+
+function orderSteps(e, z, exid) {
+  const d = fmtDate(e.planned_entry), last = fmtDate(e.planned_time_exit);
+  const after = exid === "TRAIL"
+    ? `<li>Place a <b>stop-loss (sell stop) at ${px(e.est_stop)}</b>, good-till-canceled. There is no fixed target: each evening check <i>Open trades</i>; when it says <b>raise your stop</b>, move the stop up to the new price.</li>`
+    : exid === "SMA5"
+      ? `<li>Place a <b>stop-loss (sell stop) at ${px(e.est_stop)}</b>, good-till-canceled.</li><li>Each evening check <i>Open trades</i>; when it says <b>sell at tomorrow's open</b>, place a market sell order for the next morning.</li>`
+      : `<li>As soon as it fills, place a <b>bracket / OCO order</b> (one cancels the other), both good-till-canceled: a <b>stop-loss (sell stop) at ${px(e.est_stop)}</b> and a <b>limit sell at ${px(e.est_target)}</b>. If your broker has no OCO, place the stop-loss and set a price alert at the target.</li>`;
+  return `<details class="order"><summary>How to place this trade at your broker</summary><ol>
+    <li>On <b>${d}</b>, before 9:30 am ET, place a <b>buy order for ${z ? z.sh : "—"} shares of ${esc(e.sym)}</b>: a "market on open" order, or a limit order a little above ${px(e.est_entry)} if you want price control.</li>
+    ${after}
+    <li>If your fill price is different, keep the same distances: stop = fill − ${px(z?.per)}${isNum(e.est_target) ? `, target = fill + ${px(e.est_target - e.est_entry)}` : ""}.</li>
+    <li>If the trade is still open at the close on <b>${last}</b>, sell it then (time limit).</li></ol></details>`;
+}
+
+function plan() {
+  const el = $("#planBody");
+  if (!S) { el.innerHTML = `<div class="empty">The research has not finished yet. This page fills in automatically.</div>`; return; }
+  if (!model) {
+    const T = S.benchmarks?.SPY_TREND?.test || {}, healthy = P?.market?.healthy;
+    el.innerHTML = `<div class="trade"><div class="thead"><div><span class="pill no">NO SWING MODEL PASSED</span></div></div>
+      <p>None of the ${S.n_variants} tested swing models beat random entries reliably enough. Rather than show you trades without evidence, here is the simplest rule that has historically lowered risk:</p>
+      <p style="font-size:18px"><b>${healthy ? "HOLD SPY" : "STAY IN CASH"}</b>: hold SPY (the S&P 500) while it is above its 200-day average; otherwise hold cash. Today the market is <b>${healthy ? "healthy" : "unhealthy"}</b>.</p>
+      <p class="sub">2021–2026: ${pct(T.cagr)} a year, worst drop ${pct(T.max_drawdown)}.</p></div>`;
+    return;
   }
-  if (S.synthetic) h.innerHTML += `<p class="warn">This page is showing a SYNTHETIC test run, not market data.</p>`;
-}
-
-function verdict(x) {
-  const t = x.test || {}, pf = x.portfolio?.test || {};
-  const ciTxt = t.excess_ci ? `95% interval ${pct(t.excess_ci[0], 2)} to ${pct(t.excess_ci[1], 2)}` : "";
-  const confirmed = t.excess_ci && t.excess_ci[0] > 0;
-  const beatSpy = isNum(pf.cagr) && isNum(pf.spy?.cagr) && pf.cagr >= pf.spy.cagr;
-  return `<p><b>Test verdict:</b> ${confirmed ? `<span class="up">the edge over random entries was confirmed</span> (${ciTxt})` : `<span class="warn">the edge over random entries was NOT confirmed</span>: the ${ciTxt} includes zero`}.
-    With costs doubled the average trade was <span class="${cls(t.mean_stressed)}">${pct(t.mean_stressed, 2)}</span>.
-    As a paper portfolio it returned <b class="${cls(pf.cagr)}">${pct(pf.cagr, 1)}</b> a year against <b>${pct(pf.spy?.cagr, 1)}</b> for simply holding SPY (max drawdown ${pct(pf.max_drawdown, 1)} vs ${pct(pf.spy?.max_drawdown, 1)})${beatSpy ? "." : `, so <span class="warn">buy-and-hold did better</span>.`}</p>`;
-}
-
-function statLine(st) {
-  const t = st?.test || {};
-  return `<dl class="kv">
-    <dt>Win rate (test)</dt><dd>${upct(t.win_rate)} <span class="sub">random entry ${upct(t.control_win_rate)}</span></dd>
-    <dt>Avg win / loss</dt><dd><span class="up">${pct(t.avg_win, 2)}</span> / <span class="down">−${upct(t.avg_loss, 2)}</span></dd>
-    <dt>Avg result</dt><dd class="${cls(t.mean)}">${pct(t.mean, 2)} <span class="sub">stressed costs ${pct(t.mean_stressed, 2)}</span></dd>
-    <dt>Worst trade · worst 5%</dt><dd class="down">${pct(t.worst, 1)} · ${pct(t.cvar5, 1)}</dd>
-    <dt>Avg hold</dt><dd>${num(t.avg_hold, 1)} days</dd></dl>`;
-}
-
-function today(S, L) {
-  const el = $("#todayBody");
-  if (!L) { el.innerHTML = `<div class="empty">The daily scan has not run yet.</div>`; return; }
-  const capv = +$("#cap").value || 0;
-  const sigs = L.today || [];
-  const order = Object.keys(LENS);
-  const models = Object.entries(L.lens_variants || {}).sort((a, b) => order.indexOf(a[1]) - order.indexOf(b[1]));
-  if (!models.length) { el.innerHTML = `<div class="empty">No model qualified, so there is nothing to scan.</div>`; return; }
-  el.classList.remove("cards");
-  el.innerHTML = models.map(([v, lens]) => {
-    const [lab, k] = LENS[lens] || [lens, ""];
-    const mine = sigs.filter((e) => e.variant === v).sort((a, b) => (b.portfolio === true) - (a.portfolio === true));
-    const ex = v.split("|")[1];
-    const hasLv = mine.some((e) => isNum(e.est_target) || isNum(e.est_stop));
-    return `<div class="card" style="margin-bottom:14px"><div class="head"><span><span class="pill ${k}">${esc(lab)}</span> <b>${esc(v)}</b></span><span class="sub">${mine.length} signal${mine.length === 1 ? "" : "s"} at the ${esc(L.data_through)} close</span></div>
-      <div class="sub" style="margin-bottom:8px">${esc(ruleText(v))}</div>
-      <div class="grid2"><div>${statLine(L.stats[v])}</div>
-      <div class="sub">How to act: buy at the open on <b>${esc(mine[0]?.planned_entry || "the next session")}</b>. ${hasLv ? "Place the target (limit sell) and stop (stop sell) from your actual fill price using the same percentages." : `Sell rule: ${esc(EXIT_TXT[ex] || ex)}.`} Sell at the close of the exit-by date at the latest. "Win rate" is how often this exact rule won on untouched test data; it is not a promise for any single trade.</div></div>
-      ${mine.length ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th class="l">Ticker</th><th>Signal close</th>${hasLv ? "<th>Target (est.)</th><th>Stop (est.)</th>" : ""}<th>Enter</th><th>Exit by</th><th>≈ Shares for ${capv.toLocaleString()}</th><th class="l">Paper portfolio</th></tr></thead><tbody>
-        ${mine.map((e) => `<tr><td class="l"><a href="https://finance.yahoo.com/quote/${esc(e.sym)}" target="_blank" rel="noopener">${esc(e.sym)}</a></td><td>${num(e.close_at_signal)}</td>${hasLv ? `<td class="up">${num(e.est_target)}</td><td class="down">${num(e.est_stop)}</td>` : ""}<td>${esc(e.planned_entry)}</td><td>${esc(e.planned_time_exit)}</td><td>${e.close_at_signal ? Math.floor(capv / e.close_at_signal).toLocaleString() : "—"}</td><td class="l ${e.portfolio ? "up" : "dim"}">${esc(e.portfolio_note || "")}</td></tr>`).join("")}
-      </tbody></table></div>` : `<div class="empty" style="margin-top:10px">No signal for this model today.</div>`}</div>`;
+  const vv = V(model) || {}, t = vv.test || {};
+  const exid = model.split("|")[2];
+  const sigs = (P?.today || []).filter((e) => e.variant === model).sort((a, b) => (b.portfolio === true) - (a.portfolio === true) || (b.rank || 0) - (a.rank || 0));
+  const head = `<p class="sub" style="margin:-4px 0 12px">${esc(rule(model))}</p>`;
+  if (!P) { el.innerHTML = head + `<div class="empty">The daily scan has not run yet.</div>`; return; }
+  if (!P.market.healthy) { el.innerHTML = head + `<div class="empty">No new trades today: the market light is red. Check back after tomorrow's close.</div>`; return; }
+  if (!sigs.length) { el.innerHTML = head + `<div class="empty">No setups at the ${esc(P.data_through)} close for this model. That is normal: it waits for strong stocks to dip. Check back after tomorrow's close.</div>`; return; }
+  el.innerHTML = head + `<p style="margin:0 0 12px">Buy at the open on <b>${fmtDate(sigs[0].planned_entry)}</b>:</p>` + sigs.map((e, i) => {
+    const z = sizing(e);
+    const ev = isNum(t.mean_R) && z ? t.mean_R * z.loss : null;
+    const tgtPct = isNum(e.est_target) ? e.est_target / e.est_entry - 1 : null;
+    return `<div class="trade ${e.portfolio ? "" : "skipped"}">
+      <div class="thead"><div><span class="ticker"><a href="https://finance.yahoo.com/quote/${esc(e.sym)}" target="_blank" rel="noopener">${esc(e.sym)}</a></span><span class="sector">${esc(e.sector || "")}</span></div>
+        <div>${e.portfolio ? `<span class="pill ok">IN THE MODEL'S PORTFOLIO</span>` : `<span class="pill">${esc(e.portfolio_note || "")}</span>`}</div></div>
+      <div class="cols"><div>
+        <div class="sub" style="margin-bottom:4px">Why this stock</div><ul class="why">${(e.why || []).map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
+        <div class="levels">
+          <div class="lv"><small>Buy</small><b>≈ ${px(e.est_entry)}</b><span>at the open</span></div>
+          <div class="lv"><small>Stop-loss</small><b class="down">${px(e.est_stop)}</b><span>${pct(e.est_stop / e.est_entry - 1)}</span></div>
+          <div class="lv"><small>Target</small><b class="up">${isNum(e.est_target) ? px(e.est_target) : exid === "TRAIL" ? "trailing" : "exit signal"}</b><span>${isNum(tgtPct) ? pct(tgtPct) : exid === "TRAIL" ? "stop follows price up" : "close above 5-day avg"}</span></div>
+          <div class="lv"><small>Risk : reward</small><b>${e.reward_risk ? `1 : ${e.reward_risk}` : "open"}</b><span>sell by ${fmtDate(e.planned_time_exit)}</span></div></div>
+        ${z ? `<div class="money"><div><small>Buy</small><b>${z.sh.toLocaleString()} shares</b><span class="sub"> ${usd(z.cost)}</span></div>
+          <div><small>If stopped out</small><b class="down">−${usd(z.loss)}</b></div>
+          <div><small>${isNum(z.gain) ? "If target hit" : "Typical outcome"}</small><b class="up">${isNum(z.gain) ? "+" + usd(z.gain) : (isNum(ev) ? (ev >= 0 ? "+" : "") + usd(ev) : "—")}</b></div></div>
+          ${z.capped ? `<div class="sub" style="margin-top:6px">Capped at 20% of your account so one stock cannot dominate; your real risk is ${usd(z.loss)}.</div>` : ""}` : ""}
+        <div class="odds">On untouched 2021–2026 data this exact rule won <b>${upct(t.win_rate)}</b> of ${(t.n || 0).toLocaleString()} trades${isNum(t.target_rate) && isNum(e.est_target) ? ` and reached its target before its stop ${upct(t.target_rate)} of the time` : ""}.
+          Average result <b class="${cls(t.mean_R)}">${R(t.mean_R)}</b> per trade${isNum(ev) ? ` ≈ <b class="${cls(ev)}">${ev >= 0 ? "+" : ""}${usd(ev)}</b> at your settings` : ""}. Random entries with the same exit won ${upct(t.control_win_rate)}.</div>
+        ${e.earnings ? `<div class="warnbox">⚠ ${esc(e.sym)} reports earnings on ${fmtDate(e.earnings)}, before the time limit. Earnings can gap the price past your stop. Consider skipping or using a smaller size. (This rule was tested without an earnings filter.)</div>` : ""}
+        ${orderSteps(e, z, exid)}
+      </div><div><div class="chartmini"><canvas id="c${i}"></canvas></div><div class="sub">Last 6 months: price, 50-day (blue) and 200-day (grey) averages; dashed lines = entry, stop, target.</div></div></div></div>`;
   }).join("");
+  sigs.forEach((e, i) => miniChart(`c${i}`, e));
 }
 
-function positions(L) {
-  const el = $("#posBody");
-  if (!L) { el.innerHTML = `<div class="empty">No live data yet.</div>`; return; }
-  const fw = Object.entries(L.forward_portfolio || {}).map(([v, f]) => `<span class="pill">${esc(v)}: ${f.closed} closed${f.closed ? `, ${f.wins} won (${upct(f.wins / f.closed)}), avg ${pct(f.mean, 2)}` : ""}</span>`).join(" ");
-  const open = (L.open || []).filter((e) => e.portfolio), closed = (L.closed || []).filter((e) => e.portfolio);
-  const skipped = (L.open || []).filter((e) => !e.portfolio).length;
-  el.innerHTML = `<p class="note">Forward paper trading since <b>${esc(L.go_live)}</b>. Every signal is recorded with the time our system first saw it, in an append-only ledger. The tables show the paper portfolio (at most ${CFG?.portfolio?.max_positions ?? 10} positions per model, 10% of equity each)${skipped ? `; ${skipped} other open signals were skipped because the portfolio was full or already held the ticker` : ""}. ${fw}</p>
-    <div class="grid2"><div class="scroll" style="max-height:520px"><table><thead><tr><th class="l">Open</th><th>Entry</th><th>Price</th><th>Now</th><th>P/L</th><th>Day</th><th>Target</th><th>Stop</th><th>Exit by</th></tr></thead><tbody>
-      ${open.map((e) => `<tr><td class="l">${esc(e.sym)} <span class="sub">${esc((LENS[e.lens] || [e.lens])[0])}</span></td><td>${esc(e.entry_date)}</td><td>${num(e.entry_px)}</td><td>${num(e.mark)}</td><td class="${cls(e.unrealized)}">${pct(e.unrealized, 2)}</td><td>${e.session}/${e.hold_max}</td><td>${num(e.target)}</td><td>${num(e.stop)}</td><td>${esc(e.planned_time_exit)}</td></tr>`).join("") || `<tr><td class="l dim" colspan="9">No open paper positions.</td></tr>`}
+function miniChart(id, e) {
+  const go = () => {
+    if (!window.Chart) return setTimeout(go, 200);
+    const ch = e.chart || [];
+    const lab = ch.map((r) => r[0]);
+    const flat = (v) => (isNum(v) ? lab.map(() => v) : []);
+    charts.push(new Chart(document.getElementById(id), { type: "line", data: { labels: lab, datasets: [
+      { label: "Price", data: ch.map((r) => r[1]), borderColor: "#e8ebef", borderWidth: 1.6, pointRadius: 0 },
+      { label: "50-day", data: ch.map((r) => r[2]), borderColor: "#60a5fa", borderWidth: 1, pointRadius: 0 },
+      { label: "200-day", data: ch.map((r) => r[3]), borderColor: "#8b95a3", borderWidth: 1, pointRadius: 0 },
+      { label: "Entry", data: flat(e.est_entry), borderColor: "#e8ebef", borderDash: [3, 3], borderWidth: 1, pointRadius: 0 },
+      { label: "Stop", data: flat(e.est_stop), borderColor: "#f87171", borderDash: [5, 4], borderWidth: 1.2, pointRadius: 0 },
+      { label: "Target", data: flat(e.est_target), borderColor: "#34d399", borderDash: [5, 4], borderWidth: 1.2, pointRadius: 0 }] },
+      options: { maintainAspectRatio: false, animation: false, plugins: { legend: { display: false }, tooltip: { mode: "index", intersect: false } },
+        scales: { x: { ticks: { color: "#8b95a3", maxTicksLimit: 6 }, grid: { color: "#1b2129" } }, y: { ticks: { color: "#8b95a3" }, grid: { color: "#1b2129" } } } } }));
+  };
+  go();
+}
+
+function mine() {
+  const el = $("#mineBody");
+  if (!P) { el.innerHTML = `<div class="empty">No live data yet.</div>`; return; }
+  const open = (P.open || []).filter((e) => e.variant === model && e.portfolio);
+  const closed = (P.closed || []).filter((e) => e.variant === model && e.portfolio);
+  const f = P.forward?.[model] || {};
+  const rU = riskUsd();
+  el.innerHTML = `<p class="note">The model's own paper trades since <b>${esc(P.go_live)}</b>, recorded every evening in a public ledger that is never edited. Dollar amounts assume you risked ${usd(rU)} on each trade.
+      ${f.closed ? `So far: ${f.closed} closed, ${f.wins} won (${upct(f.wins / f.closed)}).` : "No closed trades yet."}</p>
+    <div class="scroll"><table><thead><tr><th class="l">Stock</th><th>Bought</th><th>Price</th><th>Now</th><th>P/L</th><th>Stop</th><th>Target</th><th>Day</th><th class="l">Do this today</th></tr></thead><tbody>
+    ${open.map((e) => `<tr><td class="l"><b>${esc(e.sym)}</b></td><td>${esc(e.entry_date)}</td><td>${px(e.entry_px)}</td><td>${px(e.mark)}</td>
+      <td class="${cls(e.unrealized_R)}">${R(e.unrealized_R)} <span class="sub">${isNum(e.unrealized_R) ? (e.unrealized_R >= 0 ? "+" : "") + usd(e.unrealized_R * rU) : ""}</span></td>
+      <td class="down">${px(e.stop)}</td><td class="up">${px(e.target)}</td><td>${e.session}/${e.hold_max}</td><td class="wrap"><b>${esc(e.action || "")}</b></td></tr>`).join("") || `<tr><td class="l dim" colspan="9">No open trades for this model.</td></tr>`}
     </tbody></table></div>
-    <div class="scroll" style="max-height:520px"><table><thead><tr><th class="l">Closed</th><th>Entry</th><th>Exit</th><th>Why</th><th>Days</th><th>Result</th></tr></thead><tbody>
-      ${closed.slice(0, 40).map((e) => `<tr><td class="l">${esc(e.sym)} <span class="sub">${esc((LENS[e.lens] || [e.lens])[0])}</span></td><td>${esc(e.entry_date)}</td><td>${esc(e.exit_date)}</td><td>${esc(e.reason)}</td><td>${e.hold}</td><td class="${cls(e.net)}">${pct(e.net, 2)}</td></tr>`).join("") || `<tr><td class="l dim" colspan="6">No closed forward trades yet.</td></tr>`}
-    </tbody></table></div></div>`;
+    ${closed.length ? `<details class="box" style="margin-top:10px"><summary>Closed trades (${closed.length})</summary><div class="scroll" style="margin-top:8px"><table><thead><tr><th class="l">Stock</th><th>Bought</th><th>Sold</th><th>Why</th><th>Days</th><th>Result</th><th>At your risk</th></tr></thead><tbody>
+      ${closed.map((e) => `<tr><td class="l">${esc(e.sym)}</td><td>${esc(e.entry_date)}</td><td>${esc(e.exit_date)}</td><td>${esc(e.reason)}</td><td>${e.hold}</td><td class="${cls(e.R)}">${R(e.R)} <span class="sub">${pct(e.net, 2)}</span></td><td class="${cls(e.R)}">${isNum(e.R) ? (e.R >= 0 ? "+" : "") + usd(e.R * rU) : "—"}</td></tr>`).join("")}
+    </tbody></table></div></details>` : ""}`;
 }
 
-function lensRows(S) {
-  const out = [];
-  for (const [k, [lab, c]] of Object.entries(LENS)) for (const v of (S.lenses[k] || []).slice(0, k === "HIGH_WIN_RATE" ? 3 : 1)) out.push([k, lab, c, v]);
-  return out;
-}
-
-function lenses(S) {
-  const rows = lensRows(S);
-  const per = ["dev", "val", "test"], pl = { dev: "Development", val: "Validation", test: "Untouched test" };
-  $("#lensBody").innerHTML = rows.length ? `<div class="scroll"><table><thead><tr><th class="l">Model</th><th class="l">Period</th><th>Trades</th><th>/yr</th><th>Win rate</th><th>Random-entry win</th><th>Avg result</th><th>Edge vs random</th><th>Profit factor</th><th>Avg hold</th><th>Portfolio CAGR</th><th>SPY CAGR</th><th>Max drawdown</th></tr></thead><tbody>
-    ${rows.map(([k, lab, c, v]) => { const x = V(S, v); return per.map((p, i) => { const t = x[p] || {}, pf = x.portfolio?.[p] || {}; return `<tr class="${p === "test" ? "hl" : ""}">
-      ${i === 0 ? `<td class="l" rowspan="3"><span class="pill ${c}">${lab}</span><div class="sub" style="white-space:normal;max-width:260px">${esc(ruleText(v))}</div></td>` : ""}
-      <td class="l">${pl[p]}</td><td>${(t.n || 0).toLocaleString()}</td><td>${num(t.per_year, 0)}</td><td>${upct(t.win_rate)}</td><td class="dim">${upct(t.control_win_rate)}</td>
-      <td class="${cls(t.mean)}">${pct(t.mean, 2)}</td><td class="${cls(t.excess_mean)}">${pct(t.excess_mean, 2)}</td><td>${num(t.profit_factor, 2)}</td><td>${num(t.avg_hold, 1)}</td>
-      <td class="${cls(pf.cagr)}">${pct(pf.cagr, 1)}</td><td class="dim">${pct(pf.spy?.cagr, 1)}</td><td class="down">${pct(pf.max_drawdown, 1)}</td></tr>`; }).join(""); }).join("")}
-    </tbody></table></div>` : `<div class="empty">No variant qualified for any view.</div>`;
+function results() {
+  const el = $("#resultsBody");
+  if (!S) { el.innerHTML = ""; return; }
+  const B = S.benchmarks;
+  const per = [["holdout", "1998–2005 · never used to build (dot-com crash)"], ["dev", "2006–2016 · used to build"], ["val", "2017–2020 · used to choose"], ["test", "2021–2026 · untouched by v2"]];
+  const mode = model ? (P?.models?.[model]?.mode || Object.values(S.lenses).find((l) => l.variant === model)?.mode || "CASH") : null;
+  const x = model ? V(model) : null;
+  const pf = x ? x.portfolio[mode] || x.portfolio.CASH : null;
+  const line = (k) => {
+    const m = pf?.[k] || {}, s = B.SPY[k] || {}, tr = B.SPY_TREND[k] || {};
+    return `<tr class="${k === "test" || k === "holdout" ? "hl" : ""}"><td class="wrap">${per.find((p) => p[0] === k)[1]}</td>
+      ${x ? `<td class="${cls(m.cagr)}"><b>${pct(m.cagr)}</b></td><td class="down">${pct(m.max_drawdown)}</td><td>${num(m.sharpe)}</td>` : ""}
+      <td class="${cls(s.cagr)}">${pct(s.cagr)}</td><td class="down">${pct(s.max_drawdown)}</td><td>${num(s.sharpe)}</td>
+      <td class="${cls(tr.cagr)}">${pct(tr.cagr)}</td><td class="down">${pct(tr.max_drawdown)}</td><td>${num(tr.sharpe)}</td></tr>`;
+  };
+  let verdict = "";
+  if (x) {
+    const mt = pf.test || {}, st = B.SPY.test || {}, tt = B.SPY_TREND.test || {}, mh = pf.holdout || {}, sh = B.SPY.holdout || {};
+    const t = x.test || {};
+    const conf = t.excess_ci && t.excess_ci[0] > 0;
+    verdict = `<div class="verdict">
+      <p><b>2021–2026 (untouched):</b> the model returned <b class="${cls(mt.cagr)}">${pct(mt.cagr)}</b> a year with a worst drop of <b>${pct(mt.max_drawdown)}</b>. Holding SPY returned ${pct(st.cagr)} (worst drop ${pct(st.max_drawdown)}); the SPY trend rule returned ${pct(tt.cagr)} (worst drop ${pct(tt.max_drawdown)}).
+        ${isNum(mt.sharpe) && isNum(st.sharpe) ? (mt.sharpe > st.sharpe ? `<span class="up">Better risk-adjusted than holding SPY</span> (Sharpe ${num(mt.sharpe)} vs ${num(st.sharpe)}).` : `<span class="warn">Not better risk-adjusted than holding SPY</span> (Sharpe ${num(mt.sharpe)} vs ${num(st.sharpe)}).`) : ""}</p>
+      <p><b>1998–2005 (never used to build):</b> ${pct(mh.cagr)} a year, worst drop ${pct(mh.max_drawdown)}, versus SPY ${pct(sh.cagr)} (worst drop ${pct(sh.max_drawdown)}).</p>
+      <p><b>Per trade, 2021–2026:</b> ${upct(t.win_rate)} won, average ${R(t.mean_R)}; versus random entries with the same exit the edge was ${pct(t.excess_mean, 2)} per trade, ${conf ? `<span class="up">statistically confirmed</span>` : `<span class="warn">not statistically confirmed</span> (95% interval ${pct(t.excess_ci?.[0], 2)} to ${pct(t.excess_ci?.[1], 2)})`}.</p>
+      <p class="sub">Idle money: ${mode === "SPY_HEALTHY" ? "held in SPY while the market is healthy" : "kept in cash"}. Positions risk 1% of the account each; at most 10 at a time; costs included.</p></div>`;
+  }
+  el.innerHTML = verdict + `<div class="scroll"><table><thead><tr><th class="l">Period</th>${x ? `<th>Model / yr</th><th>Worst drop</th><th>Sharpe</th>` : ""}<th>SPY / yr</th><th>Worst drop</th><th>Sharpe</th><th>SPY trend / yr</th><th>Worst drop</th><th>Sharpe</th></tr></thead>
+    <tbody>${per.map(([k]) => line(k)).join("")}</tbody></table></div>`;
   const ds = [];
-  const colors = ["#5eead4", "#60a5fa", "#fbbf24", "#f472b6", "#a78bfa"];
-  rows.forEach(([k, lab, c, v], i) => { const cv = S.curves[v]; if (cv) ds.push({ label: `${lab}: ${v}`, data: cv.map((p) => ({ x: p[0], y: p[1] })), borderColor: colors[i % 5], borderWidth: 1.5, pointRadius: 0 }); });
-  if (S.curves.SPY) ds.push({ label: "SPY buy & hold (dividends reinvested)", data: S.curves.SPY.map((p) => ({ x: p[0], y: p[1] })), borderColor: "#8a94a3", borderDash: [5, 4], borderWidth: 1.2, pointRadius: 0 });
-  const draw = () => {
-    if (!window.Chart) return setTimeout(draw, 200);
-    new Chart($("#eq"), { type: "line", data: { datasets: ds }, options: { maintainAspectRatio: false, animation: false, parsing: false,
-      plugins: { legend: { labels: { color: "#cbd2db", boxWidth: 12 } }, tooltip: { mode: "index", intersect: false } },
-      scales: { x: { type: "category", labels: (S.curves.SPY || []).map((p) => p[0]), ticks: { color: "#8a94a3", maxTicksLimit: 10 }, grid: { color: "#1b2129" } },
-        y: { type: "logarithmic", ticks: { color: "#8a94a3", callback: (v) => "$" + Math.round(v / 1000) + "k" }, grid: { color: "#1b2129" } } } } });
+  const add = (key, label, color, dash) => { const cv = S.curves[key]; if (cv) ds.push({ label, data: cv.map((p) => p[1]), borderColor: color, borderDash: dash || [], borderWidth: dash ? 1.2 : 1.8, pointRadius: 0 }); };
+  const lensOf = model ? (Object.entries(S.lenses).find(([, l]) => l.variant === model) || [])[0] : null;
+  if (x) add(`${model}|${mode}`, `${LENS[lensOf]?.[0] || "Model"} (${mode === "SPY_HEALTHY" ? "idle money in SPY" : "idle money in cash"})`, "#5eead4");
+  add("SPY", "SPY buy & hold", "#8b95a3", [5, 4]);
+  add("SPY_TREND", "SPY trend rule", "#fbbf24", [2, 3]);
+  const go = () => {
+    if (!window.Chart) return setTimeout(go, 200);
+    charts.push(new Chart($("#eq"), { type: "line", data: { labels: (S.curves.SPY || []).map((p) => p[0]), datasets: ds }, options: { maintainAspectRatio: false, animation: false,
+      plugins: { legend: { labels: { color: "#cdd4dc", boxWidth: 12 } }, tooltip: { mode: "index", intersect: false } },
+      scales: { x: { ticks: { color: "#8b95a3", maxTicksLimit: 12 }, grid: { color: "#1b2129" } }, y: { type: "logarithmic", ticks: { color: "#8b95a3", callback: (v) => (v >= 1e6 ? "$" + (v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + "M" : "$" + Math.round(v / 1000) + "k") }, grid: { color: "#1b2129" } } } } }));
   };
-  draw();
-  $("#eqNote").innerHTML = `Paper portfolios start with $100,000 in ${esc(S.periods.dev[0].slice(0, 4))}: 10% of equity per position, at most 10 positions, one per ticker, cash earns nothing, costs included. Development ${esc(S.periods.dev.join(" to "))}, validation ${esc(S.periods.val.join(" to "))}, untouched test ${esc(S.periods.test.join(" to "))}. A model sits in cash between signals, so lower returns than SPY with a smaller drawdown are common.`;
+  go();
+  $("#eqNote").textContent = `$100,000 starting in 1998, log scale. "SPY trend rule" = hold SPY while it is above its 200-day average, otherwise cash.`;
 }
 
-function ninety(S) {
-  const top = [...S.variants].filter((x) => x.devval?.n >= 100).sort((a, b) => b.devval.win_rate - a.devval.win_rate).slice(0, 8);
-  const best = top[0];
-  $("#ninetyBody").innerHTML = `<p class="note">You asked for a model that is right 90–99% of the time. Here are the highest win rates any variant reached, next to what <b>random entries with the same exit</b> achieved, and what the wins and losses were worth.
-    ${best ? `The highest was <b>${upct(best.devval.win_rate)}</b>${best.devval.win_rate >= 0.9 ? "" : ", below 90%"}. ` : ""}
-    High win rates come almost entirely from the exit: a small profit target with no stop wins most of the time whether the entry is clever or random, and pays for it with rare large losses.</p>
-    <div class="scroll"><table><thead><tr><th class="l">Variant</th><th>Win rate (dev+val)</th><th>Random-entry win</th><th>Test win rate</th><th>Avg win</th><th>Avg loss</th><th>Worst trade</th><th>Worst 5% avg</th><th>Avg result (test)</th><th>Edge vs random (test)</th></tr></thead><tbody>
-    ${top.map((x) => `<tr><td class="l">${esc(x.variant)}<div class="sub">${esc(ruleText(x.variant))}</div></td><td><b>${upct(x.devval.win_rate)}</b></td><td class="dim">${upct(x.devval.control_win_rate)}</td><td>${upct(x.test?.win_rate)}</td>
-      <td class="up">${pct(x.test?.avg_win, 2)}</td><td class="down">−${upct(x.test?.avg_loss, 2)}</td><td class="down">${pct(x.test?.worst, 1)}</td><td class="down">${pct(x.test?.cvar5, 1)}</td><td class="${cls(x.test?.mean)}">${pct(x.test?.mean, 2)}</td><td class="${cls(x.test?.excess_mean)}">${pct(x.test?.excess_mean, 2)}</td></tr>`).join("")}
-    </tbody></table></div>`;
+function how() {
+  $("#howBody").innerHTML = `<div class="steps">
+    <div><b>Check the market light</b>Only trade when SPY is above its 200-day average. Below it, crashes are more common, so the model waits.</div>
+    <div><b>Pick leaders</b>Rank every S&P 500 stock and major ETF by 6-month strength. Leaders tend to keep leading.</div>
+    <div><b>Wait for a dip</b>Buy a leader in an uptrend only after a short pullback, so you pay less and the stop sits close.</div>
+    <div><b>Fix the risk first</b>Stop-loss 2 "normal daily moves" (ATR) below the entry. Size the position so a stop costs about 1% of your account.</div>
+    <div><b>Let the plan exit</b>Take profit at the target (2× or 3× the risk) or with a trailing stop, and sell by the time limit. No guessing.</div></div>
+    <div class="calc"><b>Why risk-to-reward matters.</b> With 1 : 2, a win makes 2 R and a loss costs 1 R, so you break even winning only 1 in 3.
+      If you win <input id="wr" type="number" value="45" min="0" max="100"> % at 1 : <input id="rr" type="number" value="2" min="0.5" step="0.5">, the average trade makes <b id="evo"></b> per trade,
+      about <b id="evd"></b> at your risk setting, before costs. Real results also depend on gaps and time exits, which is why every number on this page comes from actual simulated fills.</div>`;
+  const upd = () => { const w = (+$("#wr").value || 0) / 100, r = +$("#rr").value || 0; const ev = w * r - (1 - w); $("#evo").textContent = R(ev); $("#evd").textContent = (ev >= 0 ? "+" : "") + usd(ev * riskUsd()); };
+  ["#wr", "#rr"].forEach((s) => $(s).addEventListener("input", upd));
+  $("#acct").addEventListener("input", upd);
+  document.querySelectorAll("#riskSeg button").forEach((b) => b.addEventListener("click", () => setTimeout(upd, 0)));
+  upd();
 }
 
-function allVariants(S) {
-  let key = "excess", dir = -1;
-  const val = (x, k) => ({ variant: x.variant, n: x.dev?.n, win: x.devval?.win_rate, cwin: x.devval?.control_win_rate, mean: x.dev?.mean, excess: x.dev?.excess_mean, p: x.p_dev_holm,
-    vex: x.val?.excess_mean, tex: x.test?.excess_mean, twin: x.test?.win_rate, tmean: x.test?.mean })[k];
-  const cols = [["variant", "Variant", (x) => esc(x)], ["n", "Dev trades", (x) => (x || 0).toLocaleString()], ["win", "Win (dev+val)", upct], ["cwin", "Random win", upct], ["mean", "Avg (dev)", (x) => pct(x, 2)],
-    ["excess", "Edge (dev)", (x) => pct(x, 2)], ["p", "Holm p", (x) => num(x, 3)], ["vex", "Edge (val)", (x) => pct(x, 2)], ["twin", "Win (test)", upct], ["tmean", "Avg (test)", (x) => pct(x, 2)], ["tex", "Edge (test)", (x) => pct(x, 2)]];
-  const chosen = new Set([...S.lenses.RECOMMENDED, ...S.lenses.MAX_PROFIT, ...S.lenses.HIGH_WIN_RATE]);
-  const draw = () => {
-    const rs = [...S.variants].sort((a, b) => ((val(a, key) ?? -1e9) > (val(b, key) ?? -1e9) ? 1 : -1) * dir);
-    $("#allBody").innerHTML = `<p class="note">${S.n_variants} variants (entry rule × exit rule), all decided before any real data was examined. "Edge" is the average return beyond random entries on the same day with the same exit. Holm p corrects for trying all of them; the test columns were never used to choose anything.</p>
-      <div class="scroll"><table><thead><tr>${cols.map(([k, l]) => `<th class="sort ${k === "variant" ? "l" : ""}" data-k="${k}">${l}${k === key ? (dir < 0 ? " ▾" : " ▴") : ""}</th>`).join("")}</tr></thead><tbody>
-      ${rs.map((x) => `<tr class="${chosen.has(x.variant) ? "hl" : ""}">${cols.map(([k, , f]) => { const v = val(x, k); return `<td class="${k === "variant" ? "l" : ["mean", "excess", "vex", "tex", "tmean"].includes(k) ? cls(v) : ""}">${f(v)}</td>`; }).join("")}</tr>`).join("")}
-      </tbody></table></div>`;
-    document.querySelectorAll("#allBody th.sort").forEach((th) => th.addEventListener("click", () => { const k = th.dataset.k; dir = k === key ? -dir : -1; key = k; draw(); }));
-  };
-  draw();
-}
-
-function method(S) {
-  const c = S.coverage || {};
-  $("#methodBody").innerHTML = `<div class="method">
-    <p><b>Signals</b> are computed from the daily close; trades enter at the next open and exit by a target, a stop, a signal at a close (sold at the next open), or a time limit. If a day's range contains both the target and the stop, the stop is assumed to fill first. Gaps through a level fill at the open. Costs: ${CFG?.execution?.costs_bps_per_side?.stock ?? 10} bps per side for stocks, ${CFG?.execution?.costs_bps_per_side?.etf ?? 5} for ETFs; "stressed" doubles them.</p>
-    <p><b>Universe</b>: S&P 500 members on each signal date (point-in-time) plus ${CFG?.universe?.etfs?.length ?? 24} liquid ETFs; price ≥ $5 and 20-day average dollar volume ≥ $20M.</p>
-    <p><b>Honest testing</b>: every rule was frozen before real data was run. Variants are chosen on development and validation data only. The untouched test is reported once. The benchmark is random entries on the same day with the same exit, so a rising market alone cannot make a setup look good. Intervals use a 4-week block bootstrap so signals from the same market move are not counted as independent.</p>
-    <p><b>Known limits</b>: ${esc((CFG?.known_limits || []).join(" "))} Coverage: ${(c.price_series || 0).toLocaleString()} price series; ${(c.stocks_missing_prices || 0).toLocaleString()} former S&P 500 members have no Yahoo history (survivorship bias, which flatters pullback strategies on stocks).</p>
-    <p class="dim">Research run ${esc(S.generated)} · config ${esc(S.config_version)} (sha ${esc(S.config_sha256_16)}) · code ${esc(S.code_commit)} · <a href="config/swing_v1.json">frozen rules</a></p></div>`;
+function details() {
+  if (!S) { $("#detailsBody").innerHTML = ""; return; }
+  const rows = [...S.variants].sort((a, b) => (b.portfolio?.CASH?.devval?.sharpe ?? -9) - (a.portfolio?.CASH?.devval?.sharpe ?? -9));
+  const chosen = new Set(Object.values(S.lenses).map((l) => l.variant));
+  $("#detailsBody").innerHTML = `
+    <details class="box"><summary>All ${S.n_variants} models tested (4 entries × 3 strength filters × 4 exits)</summary><p class="note">Sorted by 2006–2020 risk-adjusted return. Models were chosen using 2006–2020 only; the 1998–2005 and 2021–2026 columns were never used to choose. "Edge" = return beyond random entries on the same day with the same exit; "Holm p" corrects for testing ${S.n_variants} models.</p>
+      <div class="scroll"><table><thead><tr><th class="l">Model</th><th>Trades 06–20</th><th>Win 06–20</th><th>Avg R 06–20</th><th>Edge 06–20</th><th>Holm p</th><th>Sharpe 06–20</th><th>Worst drop 06–20</th><th>Win 21–26</th><th>Avg R 21–26</th><th>CAGR 21–26</th><th>CAGR 98–05</th></tr></thead><tbody>
+      ${rows.map((x) => { const d = x.devval || {}, t = x.test || {}, p = x.portfolio?.CASH || {}; return `<tr class="${chosen.has(x.variant) ? "hl" : ""}"><td class="l">${esc(x.variant)}</td><td>${(d.n || 0).toLocaleString()}</td><td>${upct(d.win_rate)}</td><td class="${cls(d.mean_R)}">${R(d.mean_R)}</td><td class="${cls(x.dev?.excess_mean)}">${pct(x.dev?.excess_mean, 2)}</td><td>${num(x.p_dev_holm, 3)}</td><td>${num(p.devval?.sharpe)}</td><td class="down">${pct(p.devval?.max_drawdown)}</td><td>${upct(t.win_rate)}</td><td class="${cls(t.mean_R)}">${R(t.mean_R)}</td><td class="${cls(p.test?.cagr)}">${pct(p.test?.cagr)}</td><td class="${cls(p.holdout?.cagr)}">${pct(p.holdout?.cagr)}</td></tr>`; }).join("")}
+      </tbody></table></div></details>
+    <details class="box"><summary>Rules, honesty and limits</summary><div class="note" style="max-width:none">
+      <p><b>Frozen rules.</b> Every rule was fixed in <a href="config/swing_v2.json">swing_v2.json</a> before the real-data run. v2 was designed after version 1's results were seen, so its 2021–2026 numbers are less independent than v1's; 1998–2005 is untouched by both, and the live ledger from go-live is the only fully unbiased test.</p>
+      <p><b>Fills.</b> Signals at the close; buy at the next open; stops and targets fill at their price, or at the open if the price gaps through; if one day touches both, the stop counts first. Costs 10 bps per side for stocks, 5 for ETFs.</p>
+      <p><b>Limits.</b> ${esc((C?.known_limits || []).join(" "))} Coverage: ${(S.coverage?.price_series || 0).toLocaleString()} price series; ${(S.coverage?.stocks_missing_prices || 0).toLocaleString()} former members missing.</p>
+      <p class="sub">Research ${esc(S.generated)} · config ${esc(S.config_version)} (sha ${esc(S.config_sha256_16)}) · code ${esc(S.code_commit)} · <a href="v1/">Version 1 results</a></p></div></details>`;
 }
 
 main();

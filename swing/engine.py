@@ -106,6 +106,8 @@ class Exit:
     tp_atr: float | None = None
     sl_atr: float | None = None
     cond: str | None = None         # signal exit at the next open when true at a close: "above_sma5", "rsi70", "below_sma20"
+    tp_r: float | None = None       # target = entry + tp_r x (entry - stop)   (risk-to-reward 1 : tp_r)
+    trail_atr: float | None = None  # after each close: stop = max(stop, highest close since entry - trail_atr x ATR at signal)
 
 
 EXITS = {
@@ -138,6 +140,8 @@ def exit_condition(df: pd.DataFrame, x: pd.DataFrame, cond: str | None) -> np.nd
 def levels(entry_px: float, atr_sig: float, ex: Exit):
     tp = entry_px * (1 + ex.tp_pct) if ex.tp_pct else (entry_px + ex.tp_atr * atr_sig if ex.tp_atr and np.isfinite(atr_sig) else None)
     sl = entry_px * (1 - ex.sl_pct) if ex.sl_pct else (entry_px - ex.sl_atr * atr_sig if ex.sl_atr and np.isfinite(atr_sig) else None)
+    if ex.tp_r and sl is not None:
+        tp = entry_px + ex.tp_r * (entry_px - sl)
     return tp, sl
 
 
@@ -152,6 +156,7 @@ def simulate(O, H, L, C, cond, t: int, ex: Exit, atr_sig: float):
     tp, sl = levels(px, atr_sig, ex)
     last = e + ex.hold - 1
     k = e
+    hc = px
     while k < n:
         o, h, l, c = O[k], H[k], L[k], C[k]
         if k > e:  # gap at the open (the entry fill is the open itself, so no gap on the entry day)
@@ -171,6 +176,11 @@ def simulate(O, H, L, C, cond, t: int, ex: Exit, atr_sig: float):
             if k + 1 < n and math.isfinite(O[k + 1]):
                 return e, px, k + 1, O[k + 1], "signal", tp, sl
             return e, px, None, c, "open", tp, sl
+        if ex.trail_atr and math.isfinite(atr_sig):      # trailing stop: raised after the close, used from the next session
+            hc = c if k == e else max(hc, c)
+            new_sl = hc - ex.trail_atr * atr_sig
+            if sl is None or new_sl > sl:
+                sl = new_sl
         k += 1
     return e, px, None, C[n - 1], "open", tp, sl
 
@@ -230,7 +240,8 @@ def one_per_ticker(tr: pd.DataFrame) -> pd.DataFrame:
     return tr[keep]
 
 
-def baseline_trades(sym: str, df: pd.DataFrame, x: pd.DataFrame, member: np.ndarray | None, is_etf: bool, cfg: dict, every: int = 10) -> list[tuple]:
+def baseline_trades(sym: str, df: pd.DataFrame, x: pd.DataFrame, member: np.ndarray | None, is_etf: bool, cfg: dict, every: int = 10,
+                    exits: dict | None = None) -> list[tuple]:
     """Matched random-entry control: every `every`-th eligible day (same price/liquidity/membership filters, no setup
     condition), traded with each exit rule exactly like a signal. Rows: (exit_id, sym, sig_i, entry_i, exit_i, entry_px,
     exit_px, reason, div)."""
@@ -246,7 +257,7 @@ def baseline_trades(sym: str, df: pd.DataFrame, x: pd.DataFrame, member: np.ndar
     idx = idx[(idx % every) == off]
     atrv = x["atr14"].to_numpy(float)
     out, conds = [], {}
-    for exid, ex in EXITS.items():
+    for exid, ex in (exits or EXITS).items():
         if ex.cond not in conds:
             conds[ex.cond] = exit_condition(df, x, ex.cond)
         for t in idx:
@@ -256,4 +267,73 @@ def baseline_trades(sym: str, df: pd.DataFrame, x: pd.DataFrame, member: np.ndar
             e, epx, xi, xpx, why, _, _ = r
             div = float(cdiv[xi + 1] - cdiv[e + 1]) if xi is not None else 0.0
             out.append((exid, sym, int(t), e, xi, float(epx), float(xpx), why, div))
+    return out
+
+
+
+# ================================================================== v2
+EXITS2 = {
+    "R2": Exit("R2", 15, sl_atr=2.0, tp_r=2.0),
+    "R3": Exit("R3", 25, sl_atr=2.0, tp_r=3.0),
+    "TRAIL": Exit("TRAIL", 40, sl_atr=2.0, trail_atr=3.0),
+    "SMA5": Exit("SMA5", 10, sl_atr=2.0, cond="above_sma5"),
+}
+LEADERS = {"TOP20": 0.80, "TOP50": 0.50, "ANY": None}
+
+
+def indicators2(df: pd.DataFrame) -> pd.DataFrame:
+    x = indicators(df)
+    c = df["Close"]
+    x["sma50"] = sma(c, 50)
+    x["low10"] = c <= c.rolling(10, min_periods=10).min()
+    x["hi20"] = c >= c.rolling(20, min_periods=20).max()
+    x["strength"] = c.shift(5) / c.shift(126) - 1
+    x["uptrend"] = (c > x["sma200"]) & (x["sma50"] > x["sma200"])
+    return x
+
+
+def entry_signals2(df: pd.DataFrame, x: pd.DataFrame, healthy: pd.Series, rs_pct: pd.Series) -> dict[str, pd.Series]:
+    """Variant key 'ENTRY|LEADER' -> boolean series (signal at the close)."""
+    base = x["uptrend"].fillna(False) & healthy.reindex(df.index).fillna(False).astype(bool)
+    ent = {"RSI2": x["rsi2"] < 10, "DOWN3": x["down"] >= 3, "LOW10": x["low10"].fillna(False), "HIGH20": x["hi20"].fillna(False)}
+    rs = rs_pct.reindex(df.index)
+    out = {}
+    for en, cond in ent.items():
+        for ld, thr in LEADERS.items():
+            m = base & cond.fillna(False)
+            if thr is not None:
+                m = m & (rs >= thr).fillna(False)
+            out[f"{en}|{ld}"] = m.astype(bool)
+    return out
+
+
+def ticker_trades2(sym, df, x, sig: dict, member, is_etf: bool, cfg: dict, rank: np.ndarray) -> list[tuple]:
+    """Rows: (variant, sym, sig_i, entry_i, exit_i, entry_px, exit_px, reason, div, rank, tp, stop0, stop_last)."""
+    O, H, L, C = (df[k].to_numpy(float) for k in ("Open", "High", "Low", "Close"))
+    dv = df["Dividends"].to_numpy(float) if "Dividends" in df else np.zeros(len(df))
+    cdiv = np.concatenate([[0.0], np.cumsum(np.nan_to_num(dv))])
+    U = cfg["universe"]
+    liquid = ((df["Close"] >= U["min_price"]) & ((x["adv20"] >= U["min_adv20_usd"]) | is_etf)).to_numpy(copy=True)
+    if member is not None:
+        liquid &= member
+    atrv = x["atr14"].to_numpy(float)
+    conds, out = {}, []
+    for key, ser in sig.items():
+        idx = np.where(ser.to_numpy() & liquid)[0]
+        if not len(idx):
+            continue
+        for exid, ex in EXITS2.items():
+            if ex.cond not in conds:
+                conds[ex.cond] = exit_condition(df, x, ex.cond)
+            for t in idx:
+                r = simulate(O, H, L, C, conds[ex.cond], int(t), ex, atrv[t])
+                if r is None:
+                    continue
+                e, epx, xi, xpx, why, tp, sl_last = r
+                _, sl0 = levels(epx, atrv[t], ex)
+                if sl0 is None or not (epx - sl0) > 0:
+                    continue
+                div = float(cdiv[xi + 1] - cdiv[e + 1]) if xi is not None else 0.0
+                out.append((f"{key}|{exid}", sym, int(t), e, xi, float(epx), float(xpx), why, div,
+                            float(rank[t]) if np.isfinite(rank[t]) else 0.0, tp, float(sl0), float(sl_last)))
     return out
