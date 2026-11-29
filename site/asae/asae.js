@@ -111,7 +111,9 @@ function results() {
       scales: { x: { ticks: { color: "#8b95a3", maxTicksLimit: 12 }, grid: { color: "#1b2129" } }, y: { type: "logarithmic", ticks: { color: "#8b95a3", callback: (q) => (q >= 1e9 ? "$" + Math.round(q / 1e9) + "B" : q >= 1e6 ? "$" + (q / 1e6).toFixed(q >= 1e7 ? 0 : 1) + "M" : "$" + Math.round(q / 1000) + "k") }, grid: { color: "#1b2129" } } } } });
   };
   go();
-  $("#eqNote").textContent = `$100,000 from 1998, log scale, costs 5 bps per side included. Long-only = up to 10 equal positions, cash otherwise. Long-short = the paper's rule, long and short, dollar-neutral, one day of execution delay (research only; not possible in a $100 account).`;
+  const miss = (S.coverage?.stocks_considered || 0) - (S.coverage?.stocks_with_prices || 0);
+  $("#eqNote").innerHTML = `$100,000 from 1998, log scale, costs 5 bps per side included. Long-only = up to 10 equal positions, cash otherwise. Long-short = the paper's rule, long and short, dollar-neutral, one day of execution delay (research only; not possible in a $100 account).
+    <br><b class="warn">Read the long-only line with care:</b> its lead over SPY comes from owning stocks and from survivorship bias (${miss} former S&P 500 members have no price history, so failed companies are missing). Random entries in the same stocks with the same exit did ${isNum(x.test?.excess_mean) && x.test.excess_mean < 0 ? "better" : "about as well"} (edge per trade ${pct(x.test?.excess_mean, 2)} in 2021–2026). The long-short line is the honest test of the signal.`;
 }
 
 function how() {
