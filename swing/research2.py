@@ -206,11 +206,13 @@ def portfolio(sig: pd.DataFrame, closes: np.ndarray, col: dict, cal: pd.Datetime
     parked = 0.0                      # part of cash invested in SPY
     eq, inv, prk = np.empty(len(cal)), np.empty(len(cal)), np.empty(len(cal))
     taken = skip_full = skip_held = skip_cash = 0
+    taken_R, taken_rf, realized, park_pnl = [], [], 0.0, 0.0
     for i, d in enumerate(cal):
         if park and parked > 0:      # yesterday's parked money earns today's SPY return
             gain = parked * spy_ret[i]
             parked += gain
             cash += gain
+            park_pnl += gain
         for r in by_day.get(i, ()):
             if r.sym in pos:
                 skip_held += 1
@@ -229,23 +231,35 @@ def portfolio(sig: pd.DataFrame, closes: np.ndarray, col: dict, cal: pd.Datetime
             cash -= val
             parked = min(parked, cash) if park else 0.0
             xi = di.get(r.exit_date) if isinstance(r.exit_date, pd.Timestamp) and not pd.isna(r.exit_date) else None
-            pos[r.sym] = {"sh": sh, "exit_px": r.exit_px, "div": r.div, "cost": r.cost, "c": col[r.sym]}
+            pos[r.sym] = {"sh": sh, "exit_px": r.exit_px, "div": r.div, "cost": r.cost, "c": col[r.sym], "basis": val,
+                          "R": float(r.R) if hasattr(r, "R") and r.R == r.R else None, "risk_frac": sh * per_share / prev_eq}
+            taken_R.append(pos[r.sym]["R"])
+            taken_rf.append(pos[r.sym]["risk_frac"])
             if xi is not None:
                 exits_by_day.setdefault(xi, []).append(r.sym)
             taken += 1
         for sym in exits_by_day.pop(i, ()):
             p = pos.pop(sym, None)
             if p is not None:
-                cash += p["sh"] * (p["exit_px"] * (1 - p["cost"]) + p["div"])
+                proceeds = p["sh"] * (p["exit_px"] * (1 - p["cost"]) + p["div"])
+                realized += proceeds - p["basis"]
+                cash += proceeds
         if park:
             target = cash if healthy_prev[i] else 0.0      # market health at today's close decides tomorrow's parking
             cash -= abs(target - parked) * park_cost
+            park_pnl -= abs(target - parked) * park_cost
             parked = max(0.0, min(target, cash))
         mv = sum(p["sh"] * closes[i, p["c"]] for p in pos.values())
         prev_eq = cash + mv
         eq[i], inv[i], prk[i] = prev_eq, mv / prev_eq if prev_eq > 0 else 0, parked / prev_eq if prev_eq > 0 else 0
     return {"equity": pd.Series(eq, index=cal), "invested": pd.Series(inv, index=cal), "parked": pd.Series(prk, index=cal),
-            "taken": taken, "skipped_full": skip_full, "skipped_held": skip_held, "skipped_cash": skip_cash}
+            "taken": taken, "skipped_full": skip_full, "skipped_held": skip_held, "skipped_cash": skip_cash,
+            "check": {"taken_mean_R": float(np.nanmean([x for x in taken_R if x is not None])) if taken_R else None,
+                      "taken_win": float(np.mean([x > 0 for x in taken_R if x is not None])) if taken_R else None,
+                      "avg_risk_frac": float(np.mean(taken_rf)) if taken_rf else None,
+                      "realized_pnl": realized, "park_pnl": park_pnl,
+                      "open_mtm": float(sum(p["sh"] * closes[len(cal) - 1, p["c"]] - p["basis"] for p in pos.values())),
+                      "equity_change": float(eq[-1] - Pf["capital"])}}
 
 
 def spy_trend_curve(spy: pd.DataFrame, cal, healthy: pd.Series, cost=0.0005) -> pd.Series:
@@ -313,9 +327,16 @@ def main():
     for v in V:
         pf = portfolio(tr[tr["variant"] == v], closes, col, cal, spy_ret, hp, cfg, park=False)
         V[v]["portfolio"] = {"CASH": {**metrics_by_period(pf["equity"], pf["invested"], sl), "taken": pf["taken"], "skipped_full": pf["skipped_full"],
-                                      "skipped_held": pf["skipped_held"], "skipped_cash": pf["skipped_cash"]}}
+                                      "skipped_held": pf["skipped_held"], "skipped_cash": pf["skipped_cash"], "check": pf["check"]}}
         curves[(v, "CASH")] = pf["equity"]
-    log("portfolios (cash) done")
+        pf2 = portfolio(tr[tr["variant"] == v], closes, col, cal, spy_ret, hp, cfg, park=True)
+        V[v]["portfolio"]["SPY_HEALTHY"] = {**metrics_by_period(pf2["equity"], pf2["invested"], sl, pf2["parked"]), "taken": pf2["taken"], "check": pf2["check"]}
+        curves[(v, "SPY_HEALTHY")] = pf2["equity"]
+    log("portfolios done")
+    for v in list(V)[:6]:
+        ck = V[v]["portfolio"]["CASH"]["check"]
+        log(f"check {v:22s} taken meanR {ck['taken_mean_R']} win {ck['taken_win']} risk/trade {ck['avg_risk_frac']} | realized {ck['realized_pnl']:.0f} "
+            f"+ open {ck['open_mtm']:.0f} = {ck['realized_pnl'] + ck['open_mtm']:.0f} vs equity change {ck['equity_change']:.0f}")
 
     def eligible(x):
         d, va = x["dev"], x["val"]
@@ -323,10 +344,6 @@ def main():
         return (d.get("n", 0) >= 200 and va.get("n", 0) >= 80 and x["p_dev_holm"] < 0.05 and va.get("excess_mean", -1) > 0
                 and va.get("mean_R", -1) > 0 and pdv.get("max_drawdown", -1) >= -0.25)
     elig = [x for x in V.values() if eligible(x)]
-    for x in elig:            # idle money parked in SPY while healthy
-        pf = portfolio(tr[tr["variant"] == x["variant"]], closes, col, cal, spy_ret, hp, cfg, park=True)
-        x["portfolio"]["SPY_HEALTHY"] = {**metrics_by_period(pf["equity"], pf["invested"], sl, pf["parked"]), "taken": pf["taken"]}
-        curves[(x["variant"], "SPY_HEALTHY")] = pf["equity"]
     best_mode = lambda x: max(x["portfolio"], key=lambda m: x["portfolio"][m]["devval"].get("sharpe") or -9)  # noqa: E731
     lenses = {}
     if elig:
