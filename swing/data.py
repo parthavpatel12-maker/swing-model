@@ -20,7 +20,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = Path(os.environ.get("SWING_RAW", ROOT / "data" / "raw"))
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+UA = "SwingModelResearchBot/1.0 (https://github.com/parthavpatel12-maker/swing-model; daily, cached) python-urllib"
 START = "2004-06-01"
 
 
@@ -39,8 +39,18 @@ def membership(refresh=False) -> dict:
     """Returns {"current": {ticker: {name, sector, industry}}, "intervals": {ticker: [[start, end|None], ...]},
     "changes": n, "earliest_change": date}. Reconstructed backward from today's list using dated changes."""
     path = RAW / "sp500_membership.json"
-    if path.exists() and not refresh:
+    if path.exists() and (not refresh or (time.time() - path.stat().st_mtime) < 20 * 3600):   # at most one fetch a day
         return json.loads(path.read_text())
+    try:
+        return _membership_fetch(path)
+    except Exception as e:                       # e.g. HTTP 429 from Wikipedia: fall back to the saved copy
+        if path.exists():
+            log(f"membership: fetch failed ({e}); using the cached copy from {datetime.fromtimestamp(path.stat().st_mtime, timezone.utc):%Y-%m-%d}")
+            return json.loads(path.read_text())
+        raise
+
+
+def _membership_fetch(path) -> dict:
     html = _get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies").decode("utf-8", "ignore")
     tables = pd.read_html(io.StringIO(html))
     cur_t = next(t for t in tables if "Symbol" in [str(c) for c in t.columns])

@@ -40,6 +40,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Restore live data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: data/live_raw
+          key: live-raw-v1-${{ github.run_id }}
+          restore-keys: live-raw-v1-
+
       - name: Install
         run: pip install -q yfinance pandas numpy scipy lxml
 
@@ -51,6 +58,7 @@ jobs:
           SWING_SUMMARY2: ledger/research_v2/latest/summary.json
           SWING_STATE2: ledger/live_v2/state.json
           SWING_LIVE2_OUT: out/live_v2
+        continue-on-error: true
         run: python -m swing.live2
 
       - name: ASAE daily plan
@@ -82,6 +90,14 @@ jobs:
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
           git commit -q -m "Live plan v2 $(date -u +%Y-%m-%dT%H:%MZ) (code ${GITHUB_SHA::7})"
           for i in 1 2 3; do git pull -q --rebase origin ledger && git push -q origin ledger && break; sleep 5; done
+
+      - name: Save live data cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: data/live_raw
+          key: live-raw-v1-${{ github.run_id }}
 
       - name: Assemble site
         run: |
