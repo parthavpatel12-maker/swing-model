@@ -187,7 +187,7 @@ def ticker_trades(sym: str, df: pd.DataFrame, x: pd.DataFrame, sig: dict, member
     dv = df["Dividends"].to_numpy(float) if "Dividends" in df else np.zeros(len(df))
     cdiv = np.concatenate([[0.0], np.cumsum(np.nan_to_num(dv))])          # cdiv[i+1] = sum dv[0..i]
     U = cfg["universe"]
-    liquid = ((df["Close"] >= U["min_price"]) & ((x["adv20"] >= U["min_adv20_usd"]) | is_etf)).to_numpy()
+    liquid = ((df["Close"] >= U["min_price"]) & ((x["adv20"] >= U["min_adv20_usd"]) | is_etf)).to_numpy(copy=True)
     if member is not None:
         liquid &= member
     atrv = x["atr14"].to_numpy(float)
@@ -238,7 +238,7 @@ def baseline_trades(sym: str, df: pd.DataFrame, x: pd.DataFrame, member: np.ndar
     dv = df["Dividends"].to_numpy(float) if "Dividends" in df else np.zeros(len(df))
     cdiv = np.concatenate([[0.0], np.cumsum(np.nan_to_num(dv))])
     U = cfg["universe"]
-    ok = ((df["Close"] >= U["min_price"]) & ((x["adv20"] >= U["min_adv20_usd"]) | is_etf) & x["sma200"].notna()).to_numpy()
+    ok = ((df["Close"] >= U["min_price"]) & ((x["adv20"] >= U["min_adv20_usd"]) | is_etf) & x["sma200"].notna()).to_numpy(copy=True)
     if member is not None:
         ok &= member
     off = sum(map(ord, sym)) % every                      # deterministic stagger across tickers

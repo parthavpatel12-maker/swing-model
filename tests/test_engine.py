@@ -131,3 +131,19 @@ def test_one_position_per_ticker():
     kept = one_per_ticker(tr)
     # A: signal 0 held bars 1..4; signal 2 (entry 3) overlaps -> dropped; signal 5 (entry 6) ok; signal 9 ok. B independent.
     assert kept.loc[kept.variant == "A", "sig_i"].tolist() == [0, 5, 9] and len(kept[kept.variant == "B"]) == 1
+
+
+def test_ticker_trades_with_membership_mask():
+    """Real runs pass a point-in-time membership mask (synthetic controls do not); signals outside membership are dropped."""
+    import json
+    from swing.engine import entry_signals, indicators, ticker_trades
+    cfg = json.loads((Path(__file__).resolve().parent.parent / "config" / "swing_v1.json").read_text())
+    idx = pd.bdate_range("2020-01-01", periods=400)
+    rng = np.random.default_rng(0)
+    c = 50 * np.cumprod(1 + 0.001 + rng.normal(0, 0.02, 400))
+    df = pd.DataFrame({"Open": c, "High": c * 1.01, "Low": c * 0.99, "Close": c, "Volume": 1e7, "Dividends": 0.0}, index=idx)
+    x = indicators(df)
+    sig = entry_signals(df, x, pd.Series(True, index=idx))
+    member = np.zeros(400, bool); member[300:] = True
+    rows = ticker_trades("TST", df, x, sig, member, False, cfg)
+    assert rows and all(r[2] >= 300 for r in rows)
