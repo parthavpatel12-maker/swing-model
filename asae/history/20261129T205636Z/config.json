@@ -1,0 +1,118 @@
+{
+  "id": "ASAE",
+  "name": "Adaptive Statistical Alpha Engine",
+  "stage": 1,
+  "version": "1.0.0",
+  "frozen": "2026-11-29",
+  "method_source": "Avellaneda, M. and Lee, J.-H. (2010). Statistical arbitrage in the US equities market. Quantitative Finance 10(7), 761-782. PCA eigenportfolio factors; residuals modelled as an Ornstein-Uhlenbeck process; trades on the s-score.",
+  "universe": {
+    "stocks": "S&P 500 members on each date (point-in-time from Wikipedia's dated change log)",
+    "eligible": "price >= $5, 20-day average dollar volume >= $20M, a complete 252-day return history",
+    "hedge_etf": "SPY"
+  },
+  "data": {
+    "source": "Yahoo Finance via yfinance: split-adjusted daily OHLC + cash dividends; returns = (close + dividend) / previous close - 1",
+    "start": "1996-01-01"
+  },
+  "periods": {
+    "holdout": [
+      "1998-01-01",
+      "2005-12-31"
+    ],
+    "development": [
+      "2006-01-01",
+      "2016-12-31"
+    ],
+    "validation": [
+      "2017-01-01",
+      "2020-12-31"
+    ],
+    "test": [
+      "2021-01-01",
+      "latest"
+    ]
+  },
+  "model": {
+    "pca": {
+      "window_days": 252,
+      "factors": 15,
+      "on": "correlation matrix of standardized daily returns of eligible stocks",
+      "refit_every_days": 5,
+      "eigenportfolio": "weight of stock i in factor j = v_ij / sigma_i (Avellaneda & Lee eq. 9); factor return F_j,t = sum_i weight_ij x R_i,t"
+    },
+    "residual": {
+      "window_days": 60,
+      "regression": "R_i = alpha_i + sum_j beta_ij F_j + e_i over the last 60 days (OLS)",
+      "process": "X_t = cumulative sum of e_i over the window"
+    },
+    "ou_fit": {
+      "method": "AR(1) on X: X_(n+1) = a + b X_n + zeta",
+      "kappa": "-ln(b) x 252",
+      "m": "a / (1 - b)",
+      "sigma_eq": "sqrt(var(zeta) / (1 - b^2))",
+      "s_score": "s = -(m - mean_m) / sigma_eq, with mean_m the cross-sectional average of m (Avellaneda & Lee section 5)",
+      "half_life_days": "ln(2) / (kappa / 252)",
+      "valid": "0 < b < 1 and kappa > 252 / 30 (mean-reversion time under 30 trading days, as in the paper)"
+    }
+  },
+  "signals": {
+    "long_open": "s < -S_OPEN",
+    "long_close": "s > -S_CLOSE",
+    "short_open": "s > +S_OPEN (market-neutral research portfolio only)",
+    "short_close": "s < +S_CLOSE",
+    "timing": "computed at the close of day t; long-only trades buy at the next open and sell at the next open after the close signal (or at the close of the time-stop session)"
+  },
+  "variants": {
+    "S_OPEN": [
+      1.25,
+      1.5,
+      2.0
+    ],
+    "S_CLOSE": [
+      0.5,
+      0.0
+    ],
+    "TIME_STOP_SESSIONS": [
+      null,
+      20
+    ],
+    "note": "3 x 2 x 2 = 12 long-only variants. (1.25, 0.5, none) is the paper's rule (its long close at -0.5; short close at +0.75 is not used long-only)."
+  },
+  "portfolios": {
+    "LONG_ONLY": {
+      "what": "what a small cash account can do (no shorting)",
+      "capital": 100000,
+      "position_size": "equal weight, 1/N of equity per position, N = 10",
+      "max_positions": 10,
+      "slot_order": "most negative s-score first",
+      "idle_money": "cash, 0%",
+      "costs_bps_per_side": 5,
+      "stressed_costs_bps_per_side": 10
+    },
+    "MARKET_NEUTRAL": {
+      "what": "research only: measures whether the signal itself is real (the paper's setting)",
+      "rule": "paper thresholds (open 1.25, long close 0.5, short close 0.75); every stock in a long state +1 unit, short state -1 unit; each side scaled to 100% of capital (gross 200%); positions decided at the close of day t earn the return of day t+2 (one full day of execution delay); 5 bps per side on every change in weight"
+    }
+  },
+  "control": "Matched random entries for long-only: every 10th eligible stock-day, held for the same number of sessions as the trade it is compared with is not possible in advance, so the control uses each variant's own exit rule applied from random eligible days (same machinery as the swing models). Excess = gross - mean gross of same-day controls - long-run control drift/day x (days held - those controls' mean days held).",
+  "statistics": {
+    "trades": "4-week moving-block bootstrap; one-sided p from the bootstrap SE; Holm over the 12 long-only variants",
+    "portfolios": "annualized Sharpe; Deflated Sharpe Ratio (Bailey & Lopez de Prado 2014) for the selected variant, with N = 12 trials and the variance of the trials' development+validation Sharpe ratios",
+    "selection": "RECOMMENDED = highest development+validation long-only portfolio Sharpe among variants with Holm p < 0.05 for excess over the control in development, positive excess in validation, and a development+validation maximum drawdown no worse than -25%. If none qualifies, no recommendation is made."
+  },
+  "small_account": {
+    "capital": 100,
+    "positions": "up to 5 positions of about $20 (fractional shares needed)",
+    "notes": [
+      "Short selling requires a margin account; U.S. rules set a $2,000 minimum, so a $100 account is long-only.",
+      "Use a commission-free broker that supports fractional shares; buy at the open with a market order.",
+      "Dollar results at this size are small; the purpose is to verify the model with real fills."
+    ]
+  },
+  "known_limits": [
+    "Survivorship: delisted former S&P 500 members missing from Yahoo cannot be tested.",
+    "Membership before ~2000 is reconstructed from an incomplete change log.",
+    "Published stat-arb strategies are known to weaken after publication and as markets become more efficient; the 2021-2026 test checks this directly."
+  ],
+  "display_when_no_rule_passes": "Show the rule with the highest development+validation long-only Sharpe as EXPERIMENTAL (labelled as failed, paper trading only), with its forward ledger as its real test. Decided before the first real-data run."
+}
