@@ -1,0 +1,87 @@
+name: Research (reproducible)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["config/**", "swing/**", "tests/**", ".github/workflows/research.yml"]
+  schedule:
+    - cron: "17 10 * * 6"   # Saturdays
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: research
+  cancel-in-progress: false
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the append-only ledger
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: ledger
+          path: ledger
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore raw data cache
+        uses: actions/cache/restore@v4
+        with:
+          path: data/raw
+          key: raw-v1-${{ github.run_id }}
+          restore-keys: raw-v1-
+
+      - name: Install
+        run: pip install -q yfinance pandas numpy scipy lxml pytest
+
+      - name: Unit tests
+        run: python -m pytest tests -q
+
+      - name: Research run (frozen config)
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python -m swing.research
+
+      - name: Save raw data cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/raw
+          key: raw-v1-${{ github.run_id }}
+
+      - name: Record results in the ledger (append-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TS=$(date -u +%Y%m%dT%H%M%SZ)
+          if [ ! -d ledger/.git ]; then
+            mkdir -p ledger && cd ledger && git init -q && git checkout -q -b ledger
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            printf "# Ledger\n\nAppend-only record of every research run and every live signal. Never rewritten.\n" > README.md
+            cd ..
+          fi
+          mkdir -p ledger/research/latest ledger/research/history/$TS
+          cp out/research/*.json ledger/research/latest/
+          cp out/research/summary.json ledger/research/history/$TS/
+          cp config/swing_v1.json ledger/research/history/$TS/config.json
+          cd ledger
+          git config user.name "Swing Model bot"
+          git config user.email "swing-model-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Research run $TS (code ${GITHUB_SHA::7})"
+          for i in 1 2 3; do git push -q -u origin ledger && break; git pull -q --rebase origin ledger; sleep 5; done
+
+      - name: Refresh signals and site with the new results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main

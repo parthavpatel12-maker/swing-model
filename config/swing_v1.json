@@ -1,0 +1,229 @@
+{
+  "id": "SWING",
+  "version": "1.0.0",
+  "frozen": "2026-11-29",
+  "purpose": "Daily-bar, long-only swing trades (2 to 60 sessions) in S&P 500 stocks and liquid ETFs. Every rule below was fixed before any real data was examined. Variants are chosen on development + validation data only; the untouched test is reported once and never used to choose.",
+  "universe": {
+    "stocks": "S&P 500 members on the signal date (point-in-time, reconstructed from Wikipedia's dated change log)",
+    "etfs": [
+      "SPY",
+      "QQQ",
+      "IWM",
+      "DIA",
+      "MDY",
+      "XLK",
+      "XLF",
+      "XLE",
+      "XLV",
+      "XLI",
+      "XLY",
+      "XLP",
+      "XLU",
+      "XLB",
+      "XLRE",
+      "XLC",
+      "SMH",
+      "GLD",
+      "SLV",
+      "TLT",
+      "IEF",
+      "EFA",
+      "EEM",
+      "VNQ"
+    ],
+    "min_price": 5.0,
+    "min_adv20_usd": 20000000
+  },
+  "data": {
+    "source": "Yahoo Finance via yfinance: split-adjusted daily OHLC (not dividend-adjusted) + cash dividends",
+    "start": "2004-06-01"
+  },
+  "periods": {
+    "development": [
+      "2006-01-01",
+      "2016-12-31"
+    ],
+    "validation": [
+      "2017-01-01",
+      "2020-12-31"
+    ],
+    "test": [
+      "2021-01-01",
+      "latest"
+    ]
+  },
+  "execution": {
+    "signal": "computed from the close of day t",
+    "entry": "buy at the open of day t+1",
+    "target": "limit sell at the target price; a gap above the target fills at the open",
+    "stop": "stop sell at the stop price; a gap below the stop fills at the open",
+    "same_bar_rule": "if the target and the stop are both inside one day's range, the stop is assumed to fill first (conservative)",
+    "signal_exit": "condition checked at the close; sell at the next open",
+    "time_stop": "sell at the close of session H, counting the entry day as session 1",
+    "one_position_per_ticker": "a new signal on a ticker that is already held (in the same variant) is ignored",
+    "costs_bps_per_side": {
+      "etf": 5,
+      "stock": 10,
+      "stressed_multiplier": 2
+    },
+    "dividends": "cash dividends with ex-date in (entry day, exit day] are added to the trade"
+  },
+  "indicators": {
+    "SMA_n": "simple moving average of closes",
+    "RSI2": "Wilder RSI with period 2",
+    "ATR14": "Wilder average true range, 14 days",
+    "IBS": "(close - low) / (high - low)",
+    "BB_lower": "20-day SMA minus 2 standard deviations (population)",
+    "trend": "close > SMA200",
+    "market_ok": "SPY close > SPY SMA200"
+  },
+  "entries": [
+    {
+      "id": "RSI2_5",
+      "family": "pullback",
+      "rule": "trend and RSI2 < 5",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "RSI2_10",
+      "family": "pullback",
+      "rule": "trend and RSI2 < 10",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "RSI2_10_MKT",
+      "family": "pullback",
+      "rule": "trend and market_ok and RSI2 < 10",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "DOWN3",
+      "family": "pullback",
+      "rule": "trend and 3 consecutive lower closes",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "DOWN4",
+      "family": "pullback",
+      "rule": "trend and 4 consecutive lower closes",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "BBLOW",
+      "family": "pullback",
+      "rule": "trend and close < BB_lower",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "IBS15",
+      "family": "pullback",
+      "rule": "trend and IBS < 0.15 and close < SMA5",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "ATRPB",
+      "family": "pullback",
+      "rule": "trend and close < SMA10 - 1.5 x ATR14",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "RSI2_10_ANY",
+      "family": "pullback",
+      "rule": "RSI2 < 10 with NO trend filter (control: shows what the trend filter adds)",
+      "rank": "most negative 3-day return first"
+    },
+    {
+      "id": "BRK55",
+      "family": "breakout",
+      "rule": "trend and market_ok and close = highest close of the last 55 sessions",
+      "rank": "highest 126-day return first"
+    }
+  ],
+  "exits": {
+    "pullback": [
+      {
+        "id": "SMA5",
+        "rule": "signal exit when close > SMA5; time stop 10"
+      },
+      {
+        "id": "RSI70",
+        "rule": "signal exit when RSI2 > 70; time stop 10"
+      },
+      {
+        "id": "T5",
+        "rule": "time stop 5 (baseline)"
+      },
+      {
+        "id": "TP3_SL5",
+        "rule": "target +3%, stop -5%, time stop 10"
+      },
+      {
+        "id": "ATR1_2",
+        "rule": "target entry + 1 x ATR14, stop entry - 2 x ATR14 (ATR at signal), time stop 10"
+      },
+      {
+        "id": "TP1_NOSTOP",
+        "rule": "target +1%, no stop, time stop 20 (high-win-rate style)"
+      },
+      {
+        "id": "TP2_NOSTOP",
+        "rule": "target +2%, no stop, time stop 30 (high-win-rate style)"
+      }
+    ],
+    "breakout": [
+      {
+        "id": "TRAIL20",
+        "rule": "signal exit when close < SMA20; initial stop entry - 2 x ATR14; time stop 60"
+      },
+      {
+        "id": "TP10_SL5",
+        "rule": "target +10%, stop -5%, time stop 40"
+      },
+      {
+        "id": "T20",
+        "rule": "time stop 20 (baseline)"
+      }
+    ]
+  },
+  "portfolio": {
+    "capital": 100000,
+    "position_size": "10% of equity at entry",
+    "max_positions": 10,
+    "cash_return": 0,
+    "slots": "signals compete for free slots in the entry's rank order; unfilled signals are recorded as skipped"
+  },
+  "lenses": {
+    "RECOMMENDED": "Highest development+validation win rate among variants that (a) have >= 300 development and >= 100 validation trades, (b) have mean net return > 0 in development and validation, (c) beat the matched random-entry control in development (4-week block-bootstrap 95% lower bound of excess > 0, and Holm-adjusted p < 0.05 across all variants), and (d) have positive excess in validation. Ties: higher mean net return. Risk guard: the average of the worst 5% of development+validation trades must be no worse than -10%.",
+    "HIGH_WIN_RATE": "The three variants with the highest development+validation win rate, whatever their expectancy, shown with average loss, worst trade, worst-5% average and expectancy so the trade-off is visible. A variant at or above 90% is labelled as such only if it reaches it.",
+    "MAX_PROFIT": "Highest development+validation paper-portfolio Sharpe ratio among variants with mean net return > 0 and positive excess over the control in both development and validation."
+  },
+  "multiple_testing": "Holm adjustment over the one-sided development p-values of all variants. p = 1 - Phi(excess / SE), with SE the standard deviation of the 4-week moving-block bootstrap distribution (normal approximation, so p is not floored at 1/resamples).",
+  "reporting": "For each lens: development, validation and untouched-test trade statistics, stressed costs, paper portfolio vs SPY buy-and-hold, by-year results, and the number of variants tried.",
+  "known_limits": [
+    "Survivorship: S&P 500 members that were later delisted and are no longer on Yahoo cannot be tested; for pullback strategies this flatters results (failed companies are missing). ETFs are not affected.",
+    "Daily bars cannot show the order of intraday highs and lows; the same-bar rule assumes the worse outcome.",
+    "Costs are estimates; real fills on stops in fast markets can be worse than the open."
+  ],
+  "benchmark": {
+    "control": "Matched random entries: every 10th eligible day per ticker (same price, liquidity and membership filters, no setup condition), traded with exactly the same exit rule.",
+    "excess": "excess = trade gross return - mean gross return of control trades with the same exit rule entered on the SAME DAY - long-run control drift per day x (trade's days held - those controls' mean days held). Falls back to the same week when no control entered that day.",
+    "why": "A long trade in a rising market usually makes money, and exits like '+1% target, no stop' win ~90% of the time even for random entries. A setup only adds value if it beats random entries with the same exit at the same time."
+  },
+  "changelog": [
+    {
+      "version": "1.0.0",
+      "date": "2026-11-29",
+      "note": "Benchmark design finalized on synthetic controls BEFORE any real data was run: pure-noise markets showed that 'mean > 0' and month-matched controls produce false positives (drift, look-ahead within the month, holding-time drift). The same-day matched control with a holding-time correction and Holm requirement gives ~0 average excess and chance-level rejections on noise."
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-11-29",
+      "note": "Synthetic positive control (planted reversal, -0.30) exposed that bootstrap p-values floored at 1/resamples can never pass Holm over 66 variants; switched to the bootstrap-SE normal approximation before any real data run."
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-11-29",
+      "note": "Added the -10% worst-5% tail guard to RECOMMENDED after the synthetic positive control showed that ranking by win rate favours no-stop exits with -23% to -30% worst trades. Decided before any real data run."
+    }
+  ]
+}

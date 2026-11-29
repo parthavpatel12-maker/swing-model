@@ -1,0 +1,91 @@
+name: Daily signals & site
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["site/**", "swing/live.py", "swing/engine.py", ".github/workflows/site.yml"]
+  schedule:
+    - cron: "41 21 * * 1-5"   # after the U.S. close (both EST and EDT)
+    - cron: "13 23 * * 1-5"   # second chance if the first was skipped
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  scan-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the append-only ledger
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: ledger
+          path: ledger
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -q yfinance pandas numpy scipy lxml
+
+      - name: Daily scan (same rules as the research)
+        if: hashFiles('ledger/research/latest/summary.json') != ''
+        env:
+          PYTHONUNBUFFERED: "1"
+          SWING_RAW: data/live_raw
+          SWING_SUMMARY: ledger/research/latest/summary.json
+          SWING_STATE: ledger/live/state.json
+          SWING_LIVE_OUT: out/live
+        run: python -m swing.live
+
+      - name: Append live records to the ledger
+        if: hashFiles('out/live/live.json') != ''
+        run: |
+          mkdir -p ledger/live
+          cp out/live/live.json out/live/state.json ledger/live/
+          if [ -s out/live/signals.jsonl ]; then cat out/live/signals.jsonl >> ledger/live/signals.jsonl; fi
+          cd ledger
+          git config user.name "Swing Model bot"
+          git config user.email "swing-model-bot@users.noreply.github.com"
+          git add -A live
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -q -m "Live scan $(date -u +%Y-%m-%dT%H:%MZ) (code ${GITHUB_SHA::7})"
+          for i in 1 2 3; do git pull -q --rebase origin ledger && git push -q origin ledger && break; sleep 5; done
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site/data/research _site/data/live _site/config
+          cp -r site/. _site/
+          cp config/swing_v1.json _site/config/
+          if [ -d ledger/research/latest ]; then cp ledger/research/latest/*.json _site/data/research/; fi
+          if [ -f ledger/live/live.json ]; then cp ledger/live/live.json _site/data/live/; fi
+          touch _site/.nojekyll
+          find _site -maxdepth 3 | head -40
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+        continue-on-error: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
