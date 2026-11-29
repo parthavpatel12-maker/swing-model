@@ -353,11 +353,14 @@ def main():
         lenses = {"RECOMMENDED": {"variant": rec["variant"], "mode": best_mode(rec)},
                   "HIGHEST_RETURN": {"variant": hi["variant"], "mode": max(hi["portfolio"], key=lambda m: hi["portfolio"][m]["devval"].get("cagr") or -9)},
                   "LOWEST_RISK": {"variant": lo["variant"], "mode": "CASH"}}
+    wl = max(V.values(), key=lambda x: x["portfolio"]["CASH"]["devval"].get("sharpe") or -9)
+    watchlist = None if lenses else {"variant": wl["variant"], "mode": "CASH",
+                                     "why": "No variant passed; this one had the highest 2006-2020 portfolio Sharpe. It FAILED the tests. Paper trading only."}
     log(f"eligible: {[x['variant'] for x in elig]}")
     log(f"lenses: {lenses}")
 
     by_year, curve_out, lens_trades = {}, {}, []
-    for lab, L in lenses.items():
+    for lab, L in (lenses or ({"WATCHLIST": watchlist} if watchlist else {})).items():
         v, m = L["variant"], L["mode"]
         t = one[(one["variant"] == v) & one["closed"]]
         by_year[v] = {int(y): {"n": int(len(g)), "win_rate": float((g["net"] > 0).mean()), "mean": float(g["net"].mean()), "mean_R": float(g["R"].mean())}
@@ -378,7 +381,7 @@ def main():
     missing = sorted(s for s in stocks if s not in px)
     out = {"status": "ok", "model": "v2", "generated": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "config_version": cfg["version"],
            "config_sha256_16": hashlib.sha256(CFG_PATH.read_bytes()).hexdigest()[:16], "code_commit": commit, "synthetic": bool(a.synthetic),
-           "periods": {k: list(v) for k, v in sl.items()}, "n_variants": len(V), "lenses": lenses, "eligible": [x["variant"] for x in elig],
+           "periods": {k: list(v) for k, v in sl.items()}, "n_variants": len(V), "lenses": lenses, "watchlist": watchlist, "eligible": [x["variant"] for x in elig],
            "variants": list(V.values()), "benchmarks": bench, "by_year": by_year, "curves": curve_out,
            "coverage": {**meta, "price_series": len(px), "stocks_missing_prices": len(missing), "missing_sample": missing[:200],
                         "signal_trades": int(len(tr)), "one_per_ticker_trades": int(len(one))}}

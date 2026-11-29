@@ -1,27 +1,71 @@
 {
   "id": "SWING",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "frozen": "2026-11-29",
   "purpose": "Long-only swing trades in market leaders during healthy markets, with a stop-loss on every trade and position sizes set by risk (lose about 1% of the account if stopped out). Designed to lower risk compared with v1 and to remove v1's cash drag.",
   "designed_after": "v1 (its 2021-2026 results were seen before v2 was designed). For that reason v2 adds a period neither version has touched: 1998-2005, which includes the dot-com crash. The live forward ledger from go-live is the only fully unbiased test.",
   "universe": {
     "stocks": "S&P 500 members on the signal date (point-in-time from Wikipedia's dated change log; less complete before ~2000)",
-    "etfs": ["SPY", "QQQ", "IWM", "DIA", "MDY", "XLK", "XLF", "XLE", "XLV", "XLI", "XLY", "XLP", "XLU", "XLB", "XLRE", "XLC", "SMH", "GLD", "SLV", "TLT", "IEF", "EFA", "EEM", "VNQ"],
+    "etfs": [
+      "SPY",
+      "QQQ",
+      "IWM",
+      "DIA",
+      "MDY",
+      "XLK",
+      "XLF",
+      "XLE",
+      "XLV",
+      "XLI",
+      "XLY",
+      "XLP",
+      "XLU",
+      "XLB",
+      "XLRE",
+      "XLC",
+      "SMH",
+      "GLD",
+      "SLV",
+      "TLT",
+      "IEF",
+      "EFA",
+      "EEM",
+      "VNQ"
+    ],
     "min_price": 5.0,
     "min_adv20_usd": 20000000
   },
-  "data": {"source": "Yahoo Finance via yfinance: split-adjusted daily OHLC + cash dividends", "start": "1996-01-01"},
+  "data": {
+    "source": "Yahoo Finance via yfinance: split-adjusted daily OHLC + cash dividends",
+    "start": "1996-01-01"
+  },
   "periods": {
-    "holdout": ["1998-01-01", "2005-12-31"],
-    "development": ["2006-01-01", "2016-12-31"],
-    "validation": ["2017-01-01", "2020-12-31"],
-    "test": ["2021-01-01", "latest"]
+    "holdout": [
+      "1998-01-01",
+      "2005-12-31"
+    ],
+    "development": [
+      "2006-01-01",
+      "2016-12-31"
+    ],
+    "validation": [
+      "2017-01-01",
+      "2020-12-31"
+    ],
+    "test": [
+      "2021-01-01",
+      "latest"
+    ]
   },
   "filters": {
     "market_healthy": "SPY close > SPY 200-day average (at the signal close)",
     "stock_uptrend": "close > 200-day average AND 50-day average > 200-day average",
     "strength": "6-month strength = close 5 sessions ago / close 126 sessions ago - 1, ranked as a percentile among all eligible tickers that day (members, liquid, enough history)",
-    "leaders": {"TOP20": "strength percentile >= 80", "TOP50": "strength percentile >= 50", "ANY": "no strength filter (control)"}
+    "leaders": {
+      "TOP20": "strength percentile >= 80",
+      "TOP50": "strength percentile >= 50",
+      "ANY": "no strength filter (control)"
+    }
   },
   "entries": {
     "RSI2": "2-day RSI < 10 (a sharp short pullback)",
@@ -40,7 +84,11 @@
     "entry": "buy at the open of day t+1",
     "stop_and_target": "stop and target are set from the actual entry price; gaps through either fill at the open; if both are inside one day's range the stop is assumed to fill first",
     "trailing": "the trailing stop is updated after each close and applies from the next session",
-    "costs_bps_per_side": {"etf": 5, "stock": 10, "stressed_multiplier": 2},
+    "costs_bps_per_side": {
+      "etf": 5,
+      "stock": 10,
+      "stressed_multiplier": 2
+    },
     "dividends": "cash dividends with ex-date in (entry, exit] are added"
   },
   "portfolio": {
@@ -49,7 +97,10 @@
     "sizing": "shares = 1% of equity / (entry - stop), capped so one position is at most 20% of equity and never more than available cash",
     "max_positions": 10,
     "slot_order": "strongest 6-month strength first",
-    "idle_money": {"CASH": "idle money earns 0%", "SPY_HEALTHY": "idle money is held in SPY while the market is healthy (decided at the prior close) and in cash otherwise; 5 bps on every change in the parked amount"}
+    "idle_money": {
+      "CASH": "idle money earns 0%",
+      "SPY_HEALTHY": "idle money is held in SPY while the market is healthy (decided at the prior close) and in cash otherwise; 5 bps on every change in the parked amount"
+    }
   },
   "benchmarks": {
     "SPY": "buy and hold SPY, dividends reinvested",
@@ -68,5 +119,16 @@
     "Membership before ~2000 is reconstructed from an incomplete change log.",
     "Daily bars cannot show the order of intraday highs and lows; the same-bar rule assumes the worse case.",
     "Stops can fill worse than the stop price in fast markets beyond the gap rule modelled here."
+  ],
+  "display_when_no_model_passes": {
+    "plan": "Show the SPY trend rule (benchmark SPY_TREND) as the daily plan: hold SPY while it closed above its 200-day average, otherwise cash.",
+    "watchlist": "Show the signals of the variant with the highest development+validation portfolio Sharpe (CASH mode) as an EXPERIMENTAL watchlist, labelled on every card as having failed the tests, for paper trading only. Its forward ledger is its real test."
+  },
+  "changelog": [
+    {
+      "version": "2.0.1",
+      "date": "2026-11-29",
+      "note": "Added after the first real-data run, in which no variant passed: the display rules above. They change no test, no selection rule and no reported number."
+    }
   ]
 }

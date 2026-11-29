@@ -38,6 +38,19 @@ python -m swing.research2     # v2 research -> out/research_v2/summary.json
 python -m swing.live2         # tomorrow's plan -> out/live_v2/plan.json
 ```
 
+### Result of the first real-data run
+
+No v2 variant passed the predeclared tests.
+
+- **The best variants did well before 2021.** They returned about 15–22% a year in 1998–2005 (SPY 4.6%) and about 10–12% in 2006–2020, with drawdowns near −21%.
+- **They broke down in 2021–2026:** about −3% to +6% a year, with −30% to −52% drops, while SPY returned 13.7%.
+- **None** beat SPY on risk-adjusted return in 2021–2026.
+
+What the site shows instead (v2.0.1 display rules, added after the run, which change no test):
+
+- The **market-light rule**: hold SPY while it is above its 200-day average, otherwise cash.
+- An **experimental watchlist**, labelled on every card as failed and for paper trading only, with its own forward record.
+
 ## Version 1 (archived)
 
 Version 1's results are kept at [`/v1/`](https://parthavpatel12-maker.github.io/swing-model/v1/). The rest of this file describes v1.

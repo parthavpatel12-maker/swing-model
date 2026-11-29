@@ -70,11 +70,13 @@ def plan(cfg, summary, px, members, etfs, sectors, state, earnings=earnings_in_w
     for lab in ORDER:
         if lab in L and L[lab]["variant"] not in models:
             models[L[lab]["variant"]] = {"lens": lab, "mode": L[lab]["mode"]}
+    if not models and summary.get("watchlist"):          # no model passed: experimental watchlist, clearly labelled
+        models[summary["watchlist"]["variant"]] = {"lens": "EXPERIMENTAL", "mode": "CASH"}
     spy = clean_px(px["SPY"])
     sma200 = E.sma(spy["Close"], 200)
     healthy = spy["Close"] > sma200
     last_day = spy.index[-1]
-    market = {"date": str(last_day.date()), "healthy": bool(healthy.iloc[-1]), "spy": float(spy["Close"].iloc[-1]),
+    market = {"date": str(last_day.date()), "healthy": bool(healthy.iloc[-1]), "healthy_prev": bool(healthy.iloc[-2]), "spy": float(spy["Close"].iloc[-1]),
               "spy_sma200": float(sma200.iloc[-1]), "spy_vs_sma200": float(spy["Close"].iloc[-1] / sma200.iloc[-1] - 1)}
     rs = rank_today(cfg, px, members, etfs)
     go_live = state.get("go_live") or str(last_day.date())

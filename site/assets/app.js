@@ -10,7 +10,7 @@ const num = (x, d = 2) => (isNum(x) ? x.toFixed(d) : "—");
 const cls = (x) => (isNum(x) ? (x > 0 ? "up" : x < 0 ? "down" : "") : "");
 const R = (x) => (isNum(x) ? `${x > 0 ? "+" : ""}${x.toFixed(2)} R` : "—");
 const LENS = { RECOMMENDED: ["Recommended", "ok", "Best balance of return and risk"], LOWEST_RISK: ["Lowest risk", "info", "Smallest historical drawdown"],
-  HIGHEST_RETURN: ["Highest return", "warn", "Most growth, bumpier ride"] };
+  HIGHEST_RETURN: ["Highest return", "warn", "Most growth, bumpier ride"], EXPERIMENTAL: ["Experimental watchlist", "no", "Failed the tests; paper trading only"] };
 const fmtDate = (d) => { try { return new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); } catch { return d; } };
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } }
 async function j(u) { try { const r = await fetch(u, { cache: "no-store" }); return r.ok ? r.json() : null; } catch { return null; } }
@@ -35,7 +35,8 @@ async function main() {
   $("#acct").addEventListener("input", () => { store("sw2_acct", $("#acct").value); refresh(); });
   document.querySelectorAll("#riskSeg button").forEach((b) => b.addEventListener("click", () => { store("sw2_risk", b.dataset.r); refresh(); }));
   $("#asof").textContent = P ? `prices through ${P.data_through} · updated ${new Date(P.generated).toLocaleString()}` : S ? `research ${S.generated?.slice(0, 10)}` : "no data yet";
-  const models = P?.models ? Object.entries(P.models) : S?.lenses ? Object.entries(S.lenses).map(([lab, l]) => [l.variant, { lens: lab, mode: l.mode }]) : [];
+  let models = P?.models ? Object.entries(P.models) : S?.lenses ? Object.entries(S.lenses).map(([lab, l]) => [l.variant, { lens: lab, mode: l.mode }]) : [];
+  if (!models.length && S?.watchlist) models = [[S.watchlist.variant, { lens: "EXPERIMENTAL", mode: "CASH" }]];
   const uniq = [];
   models.forEach(([v, m]) => { if (!uniq.find((u) => u[0] === v)) uniq.push([v, m]); });
   model = uniq.find(([, m]) => m.lens === "RECOMMENDED")?.[0] || uniq[0]?.[0] || null;
@@ -87,21 +88,34 @@ function orderSteps(e, z, exid) {
     <li>If the trade is still open at the close on <b>${last}</b>, sell it then (time limit).</li></ol></details>`;
 }
 
+function trendCard() {
+  const m = P?.market, T = S?.benchmarks?.SPY_TREND || {}, B = S?.benchmarks?.SPY || {};
+  if (!m) return "";
+  const act = m.healthy ? (m.healthy_prev === false ? ["BUY SPY at tomorrow's open", "ok"] : ["HOLD SPY", "ok"])
+                        : (m.healthy_prev === true ? ["SELL SPY at tomorrow's open, then hold cash", "no"] : ["STAY IN CASH", "no"]);
+  const sh = m.spy ? Math.floor(acct() / m.spy) : 0;
+  return `<div class="trade"><div class="thead"><div><span class="ticker">SPY</span><span class="sector">S&P 500 ETF · the low-risk plan</span></div><div><span class="pill ${act[1]}">${esc(act[0])}</span></div></div>
+    <div class="cols"><div><div class="sub" style="margin-bottom:4px">The rule</div><ul class="why">
+      <li>Hold SPY while it closes above its 200-day average (today ${px(m.spy)} vs ${px(m.spy_sma200)}, ${pct(m.spy_vs_sma200)}). Otherwise hold cash.</li>
+      <li>It trades only a few times a year, so there's no daily stock-picking or stop-loss management.</li>
+      <li>For your account: about <b>${sh.toLocaleString()} shares</b> (${usd(sh * m.spy)}) when holding.</li></ul></div>
+    <div><table><thead><tr><th class="l">Period</th><th>SPY trend</th><th>Worst drop</th><th>Buy & hold</th><th>Worst drop</th></tr></thead><tbody>
+      ${[["holdout", "1998–2005"], ["devval", "2006–2020"], ["test", "2021–2026"]].map(([k, l]) => `<tr><td class="l">${l}</td><td class="${cls(T[k]?.cagr)}">${pct(T[k]?.cagr)}</td><td class="down">${pct(T[k]?.max_drawdown)}</td><td class="${cls(B[k]?.cagr)}">${pct(B[k]?.cagr)}</td><td class="down">${pct(B[k]?.max_drawdown)}</td></tr>`).join("")}
+    </tbody></table><div class="sub" style="margin-top:6px">Per year, costs included. It roughly halved the worst crashes but gave up some return. It is not a swing strategy and not a guarantee.</div></div></div></div>`;
+}
+
 function plan() {
   const el = $("#planBody");
   if (!S) { el.innerHTML = `<div class="empty">The research has not finished yet. This page fills in automatically.</div>`; return; }
-  if (!model) {
-    const T = S.benchmarks?.SPY_TREND?.test || {}, healthy = P?.market?.healthy;
-    el.innerHTML = `<div class="trade"><div class="thead"><div><span class="pill no">NO SWING MODEL PASSED</span></div></div>
-      <p>None of the ${S.n_variants} tested swing models beat random entries reliably enough. Rather than show you trades without evidence, here is the simplest rule that has historically lowered risk:</p>
-      <p style="font-size:18px"><b>${healthy ? "HOLD SPY" : "STAY IN CASH"}</b>: hold SPY (the S&P 500) while it is above its 200-day average; otherwise hold cash. Today the market is <b>${healthy ? "healthy" : "unhealthy"}</b>.</p>
-      <p class="sub">2021–2026: ${pct(T.cagr)} a year, worst drop ${pct(T.max_drawdown)}.</p></div>`;
-    return;
-  }
+  if (!model) { el.innerHTML = trendCard() || `<div class="empty">No model passed and the daily scan has not run yet.</div>`; return; }
   const vv = V(model) || {}, t = vv.test || {};
   const exid = model.split("|")[2];
+  const lensNow = P?.models?.[model]?.lens || (S.watchlist?.variant === model && !Object.keys(S.lenses || {}).length ? "EXPERIMENTAL" : null);
+  const experimental = lensNow === "EXPERIMENTAL";
+  const pre = experimental ? trendCard() + `<div class="banner no" style="margin:6px 0 14px"><span class="light"></span><div><div class="big">Experimental swing watchlist: this rule FAILED the tests</div>
+      <p>No swing model passed. These picks come from the rule that scored best in 2006–2020, but in 2021–2026 its paper portfolio returned <b>${pct(vv.portfolio?.CASH?.test?.cagr)}</b> a year with a worst drop of <b>${pct(vv.portfolio?.CASH?.test?.max_drawdown)}</b>, while SPY returned ${pct(S.benchmarks?.SPY?.test?.cagr)}. Use them to learn and paper trade, not with real money. Its live record below is the fair test.</p></div></div>` : "";
   const sigs = (P?.today || []).filter((e) => e.variant === model).sort((a, b) => (b.portfolio === true) - (a.portfolio === true) || (b.rank || 0) - (a.rank || 0));
-  const head = `<p class="sub" style="margin:-4px 0 12px">${esc(rule(model))}</p>`;
+  const head = pre + `<p class="sub" style="margin:-4px 0 12px">${experimental ? "<b>Watchlist rule:</b> " : ""}${esc(rule(model))}</p>`;
   if (!P) { el.innerHTML = head + `<div class="empty">The daily scan has not run yet.</div>`; return; }
   if (!P.market.healthy) { el.innerHTML = head + `<div class="empty">No new trades today: the market light is red. Check back after tomorrow's close.</div>`; return; }
   if (!sigs.length) { el.innerHTML = head + `<div class="empty">No setups at the ${esc(P.data_through)} close for this model. That is normal: it waits for strong stocks to dip. Check back after tomorrow's close.</div>`; return; }
@@ -111,7 +125,7 @@ function plan() {
     const tgtPct = isNum(e.est_target) ? e.est_target / e.est_entry - 1 : null;
     return `<div class="trade ${e.portfolio ? "" : "skipped"}">
       <div class="thead"><div><span class="ticker"><a href="https://finance.yahoo.com/quote/${esc(e.sym)}" target="_blank" rel="noopener">${esc(e.sym)}</a></span><span class="sector">${esc(e.sector || "")}</span></div>
-        <div>${e.portfolio ? `<span class="pill ok">IN THE MODEL'S PORTFOLIO</span>` : `<span class="pill">${esc(e.portfolio_note || "")}</span>`}</div></div>
+        <div>${experimental ? `<span class="pill no">FAILED TESTS · PAPER ONLY</span> ` : ""}${e.portfolio ? `<span class="pill ok">IN THE MODEL'S PORTFOLIO</span>` : `<span class="pill">${esc(e.portfolio_note || "")}</span>`}</div></div>
       <div class="cols"><div>
         <div class="sub" style="margin-bottom:4px">Why this stock</div><ul class="why">${(e.why || []).map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
         <div class="levels">
@@ -176,6 +190,7 @@ function results() {
   const B = S.benchmarks;
   const per = [["holdout", "1998–2005 · never used to build (dot-com crash)"], ["dev", "2006–2016 · used to build"], ["val", "2017–2020 · used to choose"], ["test", "2021–2026 · untouched by v2"]];
   const mode = model ? (P?.models?.[model]?.mode || Object.values(S.lenses).find((l) => l.variant === model)?.mode || "CASH") : null;
+  const noneHead = !Object.keys(S.lenses || {}).length ? `<div class="verdict"><p><b>Bottom line:</b> none of the ${S.n_variants} swing models passed the predeclared tests. The best of them did well in 1998–2020 but not in 2021–2026. The numbers below are for the experimental watchlist (failed) next to SPY and the SPY trend rule.</p></div>` : "";
   const x = model ? V(model) : null;
   const pf = x ? x.portfolio[mode] || x.portfolio.CASH : null;
   const line = (k) => {
@@ -197,11 +212,11 @@ function results() {
       <p><b>Per trade, 2021–2026:</b> ${upct(t.win_rate)} won, average ${R(t.mean_R)}; versus random entries with the same exit the edge was ${pct(t.excess_mean, 2)} per trade, ${conf ? `<span class="up">statistically confirmed</span>` : `<span class="warn">not statistically confirmed</span> (95% interval ${pct(t.excess_ci?.[0], 2)} to ${pct(t.excess_ci?.[1], 2)})`}.</p>
       <p class="sub">Idle money: ${mode === "SPY_HEALTHY" ? "held in SPY while the market is healthy" : "kept in cash"}. Positions risk 1% of the account each; at most 10 at a time; costs included.</p></div>`;
   }
-  el.innerHTML = verdict + `<div class="scroll"><table><thead><tr><th class="l">Period</th>${x ? `<th>Model / yr</th><th>Worst drop</th><th>Sharpe</th>` : ""}<th>SPY / yr</th><th>Worst drop</th><th>Sharpe</th><th>SPY trend / yr</th><th>Worst drop</th><th>Sharpe</th></tr></thead>
+  el.innerHTML = noneHead + verdict + `<div class="scroll"><table><thead><tr><th class="l">Period</th>${x ? `<th>Model / yr</th><th>Worst drop</th><th>Sharpe</th>` : ""}<th>SPY / yr</th><th>Worst drop</th><th>Sharpe</th><th>SPY trend / yr</th><th>Worst drop</th><th>Sharpe</th></tr></thead>
     <tbody>${per.map(([k]) => line(k)).join("")}</tbody></table></div>`;
   const ds = [];
   const add = (key, label, color, dash) => { const cv = S.curves[key]; if (cv) ds.push({ label, data: cv.map((p) => p[1]), borderColor: color, borderDash: dash || [], borderWidth: dash ? 1.2 : 1.8, pointRadius: 0 }); };
-  const lensOf = model ? (Object.entries(S.lenses).find(([, l]) => l.variant === model) || [])[0] : null;
+  const lensOf = model ? ((Object.entries(S.lenses).find(([, l]) => l.variant === model) || [])[0] || (S.watchlist?.variant === model ? "EXPERIMENTAL" : null)) : null;
   if (x) add(`${model}|${mode}`, `${LENS[lensOf]?.[0] || "Model"} (${mode === "SPY_HEALTHY" ? "idle money in SPY" : "idle money in cash"})`, "#5eead4");
   add("SPY", "SPY buy & hold", "#8b95a3", [5, 4]);
   add("SPY_TREND", "SPY trend rule", "#fbbf24", [2, 3]);
