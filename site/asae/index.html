@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASAE · statistical-arbitrage engine</title>
+<meta name="description" content="Adaptive Statistical Alpha Engine, stage 1: PCA factors + Ornstein-Uhlenbeck mean reversion (Avellaneda & Lee), tested out of sample, with a daily plan for a small account.">
+<link rel="stylesheet" href="../assets/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+<script src="asae.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">◆</span> ASAE <span class="ver">stage 1 · stat-arb</span></div>
+  <nav><a href="#plan">Today</a><a href="#mine">Positions</a><a href="#results">Is it working?</a><a href="#how">The math</a><a href="#details">Details</a><a href="../">Swing model →</a></nav>
+  <div class="asof" id="asof">loading…</div>
+</header>
+<div class="settings">
+  <label>Money to use <span class="cur">$</span><input id="cap" type="number" min="1" step="10" value="100"></label>
+  <label>Positions <input id="npos" type="number" min="1" max="10" step="1" value="5" style="width:60px"></label>
+  <div class="riskline" id="per"></div>
+</div>
+<main>
+  <section id="status"></section>
+  <section id="plan"><h2>Buy at the next open</h2><div id="planBody"></div></section>
+  <section id="mine"><h2>Positions: what to do today</h2><div id="mineBody"></div></section>
+  <section id="results"><h2>Is it working?</h2><div id="resultsBody"></div><div class="chartbox"><canvas id="eq"></canvas></div><p class="note" id="eqNote"></p></section>
+  <section id="how"><h2>The math, step by step</h2><div id="howBody"></div></section>
+  <section id="details"><h2>Details</h2><div id="detailsBody"></div></section>
+</main>
+<footer>Paper trading and research only. Not investment advice. Method: Avellaneda &amp; Lee (2010), Statistical arbitrage in the US equities market, Quantitative Finance 10(7). · <a href="../">Swing model</a></footer>
+</body>
+</html>

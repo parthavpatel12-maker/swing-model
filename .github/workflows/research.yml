@@ -52,6 +52,14 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: python -m swing.research2
 
+      - name: ASAE stage 1 research (frozen config/asae_v1.json)
+        id: asae
+        if: always()
+        continue-on-error: true
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python -m swing.asae_research
+
       - name: Save raw data cache
         if: always()
         uses: actions/cache/save@v4
@@ -73,9 +81,15 @@ jobs:
             cd ..
           fi
           mkdir -p ledger/research_v2/latest ledger/research_v2/history/$TS
-          cp out/research_v2/*.json ledger/research_v2/latest/
-          cp out/research_v2/summary.json ledger/research_v2/history/$TS/
+          cp out/research_v2/*.json ledger/research_v2/latest/ || true
+          cp out/research_v2/summary.json ledger/research_v2/history/$TS/ || true
           cp config/swing_v2.json ledger/research_v2/history/$TS/config.json
+          if [ -f out/asae/summary.json ]; then
+            mkdir -p ledger/asae/latest ledger/asae/history/$TS
+            cp out/asae/summary.json ledger/asae/latest/
+            cp out/asae/summary.json ledger/asae/history/$TS/
+            cp config/asae_v1.json ledger/asae/history/$TS/config.json
+          fi
           cd ledger
           git config user.name "Swing Model bot"
           git config user.email "swing-model-bot@users.noreply.github.com"

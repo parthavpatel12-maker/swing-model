@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["site/**", "swing/live2.py", "swing/engine.py", ".github/workflows/site.yml"]
+    paths: ["site/**", "swing/live2.py", "swing/asae_live.py", "swing/asae.py", "swing/engine.py", ".github/workflows/site.yml"]
   schedule:
     - cron: "41 21 * * 1-5"   # after the U.S. close (both EST and EDT)
     - cron: "13 23 * * 1-5"   # second chance if the first was skipped
@@ -53,19 +53,32 @@ jobs:
           SWING_LIVE2_OUT: out/live_v2
         run: python -m swing.live2
 
+      - name: ASAE daily plan
+        if: hashFiles('ledger/asae/latest/summary.json') != ''
+        continue-on-error: true
+        env:
+          PYTHONUNBUFFERED: "1"
+          SWING_RAW: data/live_raw
+          ASAE_SUMMARY: ledger/asae/latest/summary.json
+          ASAE_STATE: ledger/asae_live/state.json
+          ASAE_LIVE_OUT: out/asae_live
+        run: python -m swing.asae_live
+
       - name: Append live records to the ledger
-        if: hashFiles('out/live_v2/plan.json') != ''
+        if: hashFiles('out/live_v2/plan.json') != '' || hashFiles('out/asae_live/plan.json') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! git -C ledger rev-parse --verify -q HEAD >/dev/null 2>&1; then echo "ledger branch missing; the research run creates it"; exit 0; fi
-          mkdir -p ledger/live_v2
-          cp out/live_v2/plan.json out/live_v2/state.json ledger/live_v2/
+          mkdir -p ledger/live_v2 ledger/asae_live
+          if [ -f out/live_v2/plan.json ]; then cp out/live_v2/plan.json out/live_v2/state.json ledger/live_v2/; fi
           if [ -s out/live_v2/signals.jsonl ]; then cat out/live_v2/signals.jsonl >> ledger/live_v2/signals.jsonl; fi
+          if [ -f out/asae_live/plan.json ]; then cp out/asae_live/plan.json out/asae_live/state.json ledger/asae_live/; fi
+          if [ -s out/asae_live/signals.jsonl ]; then cat out/asae_live/signals.jsonl >> ledger/asae_live/signals.jsonl; fi
           cd ledger
           git config user.name "Swing Model bot"
           git config user.email "swing-model-bot@users.noreply.github.com"
-          git add -A live_v2
+          git add -A live_v2 asae_live
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
           git commit -q -m "Live plan v2 $(date -u +%Y-%m-%dT%H:%MZ) (code ${GITHUB_SHA::7})"
           for i in 1 2 3; do git pull -q --rebase origin ledger && git push -q origin ledger && break; sleep 5; done
@@ -80,6 +93,10 @@ jobs:
           if [ -f ledger/live_v2/plan.json ]; then cp ledger/live_v2/plan.json _site/data/live_v2/; fi
           if [ -d ledger/research/latest ]; then cp ledger/research/latest/*.json _site/v1/data/research/; fi
           if [ -f ledger/live/live.json ]; then cp ledger/live/live.json _site/v1/data/live/; fi
+          mkdir -p _site/data/asae
+          cp config/asae_v1.json _site/config/
+          if [ -f ledger/asae/latest/summary.json ]; then cp ledger/asae/latest/summary.json _site/data/asae/; fi
+          if [ -f ledger/asae_live/plan.json ]; then cp ledger/asae_live/plan.json _site/data/asae/; fi
           touch _site/.nojekyll
           find _site -maxdepth 3 | head -50
 
