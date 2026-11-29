@@ -44,13 +44,24 @@ function hero(S, L) {
       <p>On data it never saw while being built (${esc(S.periods.test[0])} to ${esc(S.periods.test[1])}): <b>${upct(t.win_rate)}</b> of ${(t.n || 0).toLocaleString()} trades won,
       average result <b class="${cls(t.mean)}">${pct(t.mean, 2)}</b> per trade after costs (average win ${pct(t.avg_win, 2)}, average loss −${upct(t.avg_loss, 2)}),
       held ${num(t.avg_hold, 1)} trading days on average. Random entries with the same exit won ${upct(t.control_win_rate)}; the setup's edge over them was <b class="${cls(t.excess_mean)}">${pct(t.excess_mean, 2)}</b> per trade.</p>
-      <p class="dim">It passed every predeclared test on development and validation data before the test period was looked at. That makes it the best evidence this project has, not a guarantee.</p>`;
+      ${verdict(r)}
+      <p class="dim">It is the only variant of ${S.n_variants} that passed every predeclared test on development and validation data, before the test period was looked at. That makes it the best evidence this project has, not a guarantee.</p>`;
   } else {
     h.innerHTML = `<h1><span class="pill no">NO RECOMMENDED MODEL</span> No setup beat random entries convincingly enough.</h1>
       <p>${S.n_variants} variants were tested. None beat random entries with the same exit by enough to survive the correction for trying ${S.n_variants} ideas, while also staying positive in validation.
       The other two views below are shown for research, with their real numbers. Nothing here is labelled a recommendation.</p>`;
   }
   if (S.synthetic) h.innerHTML += `<p class="warn">This page is showing a SYNTHETIC test run, not market data.</p>`;
+}
+
+function verdict(x) {
+  const t = x.test || {}, pf = x.portfolio?.test || {};
+  const ciTxt = t.excess_ci ? `95% interval ${pct(t.excess_ci[0], 2)} to ${pct(t.excess_ci[1], 2)}` : "";
+  const confirmed = t.excess_ci && t.excess_ci[0] > 0;
+  const beatSpy = isNum(pf.cagr) && isNum(pf.spy?.cagr) && pf.cagr >= pf.spy.cagr;
+  return `<p><b>Test verdict:</b> ${confirmed ? `<span class="up">the edge over random entries was confirmed</span> (${ciTxt})` : `<span class="warn">the edge over random entries was NOT confirmed</span>: the ${ciTxt} includes zero`}.
+    With costs doubled the average trade was <span class="${cls(t.mean_stressed)}">${pct(t.mean_stressed, 2)}</span>.
+    As a paper portfolio it returned <b class="${cls(pf.cagr)}">${pct(pf.cagr, 1)}</b> a year against <b>${pct(pf.spy?.cagr, 1)}</b> for simply holding SPY (max drawdown ${pct(pf.max_drawdown, 1)} vs ${pct(pf.spy?.max_drawdown, 1)})${beatSpy ? "." : `, so <span class="warn">buy-and-hold did better</span>.`}</p>`;
 }
 
 function statLine(st) {
